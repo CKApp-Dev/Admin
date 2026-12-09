@@ -310,3 +310,54 @@ test('membership owner roles never grant access and disabled or deleted super ad
   await assertFails(getDoc(doc(manager, 'announcements/draft')));
   await assertFails(getDocs(collection(manager, 'adminAccounts')));
 });
+
+const calendar = (status = 'draft', overrides = {}) => ({ term: '115學年度第1學期', status, source: '行事曆.pdf',
+  events: [{ title: '開學', startDate: '2026-08-31', endDate: '2026-08-31', department: null, tentative: false, approximate: false }],
+  createdAt: serverTimestamp(), updatedAt: serverTimestamp(), createdBy: 'admin', updatedBy: 'admin', ...overrides });
+async function seedCalendar(id, status) {
+  await env.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), 'schoolCalendars', id), { ...calendar(status), createdAt: Timestamp.now(), updatedAt: Timestamp.now(), createdBy: 'owner', updatedBy: 'owner' });
+  });
+}
+
+test('the app reads only the published school calendar; admins read drafts too', async () => {
+  await seedCalendar('115-1', 'published'); await seedCalendar('115-2', 'draft');
+  for (const db of [publicDb(), userDb()]) {
+    await assertSucceeds(getDocs(query(collection(db, 'schoolCalendars'), where('status', '==', 'published'), limit(5))));
+    await assertSucceeds(getDoc(doc(db, 'schoolCalendars/115-1')));
+    await assertFails(getDoc(doc(db, 'schoolCalendars/115-2')));
+    await assertFails(getDocs(collection(db, 'schoolCalendars')));
+  }
+  await assertSucceeds(getDocs(collection(adminDb(), 'schoolCalendars')));
+  await assertSucceeds(getDoc(doc(adminDb(), 'schoolCalendars/115-2')));
+});
+
+test('admins create term calendars with exact fields and their own metadata', async () => {
+  await assertSucceeds(setDoc(doc(adminDb(), 'schoolCalendars/115-2'), calendar()));
+  await assertSucceeds(setDoc(doc(adminDb(), 'schoolCalendars/116-1'), calendar('published')));
+  await assertFails(setDoc(doc(userDb(), 'schoolCalendars/116-2'), calendar()));
+  await assertFails(setDoc(doc(publicDb(), 'schoolCalendars/116-2'), calendar()));
+  for (const id of ['115-3', 'current', '1151']) await assertFails(setDoc(doc(adminDb(), 'schoolCalendars', id), calendar()));
+  await assertFails(setDoc(doc(adminDb(), 'schoolCalendars/116-2'), calendar('archived')));
+  await assertFails(setDoc(doc(adminDb(), 'schoolCalendars/116-2'), calendar('draft', { events: [] })));
+  await assertFails(setDoc(doc(adminDb(), 'schoolCalendars/116-2'), calendar('draft', { events: 'not a list' })));
+  await assertFails(setDoc(doc(adminDb(), 'schoolCalendars/116-2'), calendar('draft', { unexpected: true })));
+  await assertFails(setDoc(doc(adminDb(), 'schoolCalendars/116-2'), calendar('draft', { createdBy: 'someone-else' })));
+  await assertFails(setDoc(doc(adminDb(), 'schoolCalendars/116-2'), calendar('draft', { updatedBy: 'someone-else' })));
+  await assertFails(setDoc(doc(adminDb(), 'schoolCalendars/116-2'), calendar('draft', { createdAt: Timestamp.fromMillis(1) })));
+  await assertFails(setDoc(doc(adminDb(), 'schoolCalendars/116-2'), calendar('draft', { term: 'x'.repeat(41) })));
+});
+
+test('admins edit, publish and unpublish terms but cannot rewrite creation metadata or delete a published term', async () => {
+  await seedCalendar('115-1', 'published'); await seedCalendar('115-2', 'draft');
+  const events = [{ title: '寒假', startDate: '2027-01-21', endDate: '2027-02-10', department: '學務處', tentative: false, approximate: false }];
+  await assertSucceeds(updateDoc(doc(adminDb(), 'schoolCalendars/115-2'), { status: 'published', events, updatedAt: serverTimestamp(), updatedBy: 'admin' }));
+  await assertSucceeds(updateDoc(doc(adminDb(), 'schoolCalendars/115-1'), { status: 'draft', updatedAt: serverTimestamp(), updatedBy: 'admin' }));
+  await assertFails(updateDoc(doc(adminDb(), 'schoolCalendars/115-2'), { createdBy: 'admin', updatedAt: serverTimestamp(), updatedBy: 'admin' }));
+  await assertFails(updateDoc(doc(adminDb(), 'schoolCalendars/115-2'), { events, updatedAt: serverTimestamp(), updatedBy: 'owner' }));
+  await assertFails(updateDoc(doc(adminDb(), 'schoolCalendars/115-2'), { events, updatedAt: Timestamp.fromMillis(1), updatedBy: 'admin' }));
+  await assertFails(updateDoc(doc(userDb(), 'schoolCalendars/115-2'), { events, updatedAt: serverTimestamp(), updatedBy: 'device-user' }));
+  await assertFails(deleteDoc(doc(adminDb(), 'schoolCalendars/115-2')));
+  await assertFails(deleteDoc(doc(userDb(), 'schoolCalendars/115-1')));
+  await assertSucceeds(deleteDoc(doc(adminDb(), 'schoolCalendars/115-1')));
+});

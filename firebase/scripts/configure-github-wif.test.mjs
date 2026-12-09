@@ -8,9 +8,9 @@ test('trust pins numeric repository/owner identities, main, exact workflow and m
   for (const claim of [
     "assertion.repository_id == '1413866797'",
     "assertion.repository_owner_id == '176317633'",
-    "assertion.repository == 'CKApp-Dev/Notification'",
+    "assertion.repository == 'CKApp-Dev/Admin'",
     "assertion.ref == 'refs/heads/main'",
-    "assertion.workflow_ref == 'CKApp-Dev/Notification/.github/workflows/announcements.yml@refs/heads/main'",
+    "assertion.workflow_ref == 'CKApp-Dev/Admin/.github/workflows/announcements.yml@refs/heads/main'",
     "assertion.event_name == 'workflow_dispatch'",
   ]) assert.ok(condition.includes(claim));
   assert.ok(!condition.includes("'schedule'"));

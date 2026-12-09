@@ -1,6 +1,6 @@
 # CK APP Announcement Admin
 
-A standalone React, TypeScript, and Vite website that builds to `dist/` and deploys through GitHub Pages to [notification.cksc.tw](https://notification.cksc.tw/). Announcements are stored in the `announcements` Firestore collection shared with the app. Owners and super administrators can create administrator accounts from the Account Management page. This website is a separate project and does not add a sign-in flow for app users.
+A standalone React, TypeScript, and Vite website that builds to `dist/` and deploys through GitHub Pages to [ckapp.cksc.tw](https://ckapp.cksc.tw/). Announcements are stored in the `announcements` Firestore collection shared with the app. Owners and super administrators can create administrator accounts from the Account Management page. This website is a separate project and does not add a sign-in flow for app users.
 
 ## Development and Validation
 
@@ -11,24 +11,24 @@ npm run build
 npm run dev
 ```
 
-Run these commands from the root of the standalone `CKApp-Dev/Notification` repository. The mobile app lives in a separate repository.
+Run these commands from the root of the standalone `CKApp-Dev/Admin` repository. The mobile app lives in a separate repository.
 
 By default, the website uses the public Firebase web configuration in `src/firebase-config.json` for the `ck-app-database` project. Analytics is not used. To switch Firebase projects, update that configuration or copy `.env.example` to `.env.local` and set the `VITE_FIREBASE_*` overrides. Environment variables are embedded at build time, so changes require rebuilding and redeploying the website. These settings are public browser configuration; never include service account private keys in the website.
 
 ## GitHub Pages Deployment
 
-1. Place the website source at the root of `CKApp-Dev/Notification`, with `package.json`, `src/`, `index.html`, and `.github/workflows/pages.yml` at their expected paths. Exclude `node_modules/`, `dist/`, local environment files, and `.openai/`.
+1. Place the website source at the root of `CKApp-Dev/Admin`, with `package.json`, `src/`, `index.html`, and `.github/workflows/pages.yml` at their expected paths. Exclude `node_modules/`, `dist/`, local environment files, and `.openai/`.
 2. In the GitHub repository, go to Settings → Pages → Build and deployment and select **GitHub Actions**.
 3. Push to `main` or manually run the **Deploy admin website to GitHub Pages** workflow. It installs dependencies, runs tests, builds the website, uploads `dist/`, and deploys to the `github-pages` environment.
-4. Set the Pages custom domain to `notification.cksc.tw`. The workflow sets Vite's `ADMIN_BASE_PATH` using the `base_path` output from `actions/configure-pages`, supporting the custom domain at `/` and the default `/Notification/` subpath. For a manual custom-domain build, run `ADMIN_BASE_PATH=/ npm run build`. The local default is `/`.
-5. Ensure Firebase's Authorized domains list includes `notification.cksc.tw`. Enter the hostname only, without a path.
+4. Set the Pages custom domain to `ckapp.cksc.tw`. The workflow sets Vite's `ADMIN_BASE_PATH` using the `base_path` output from `actions/configure-pages`, supporting the custom domain at `/` and the default `/Admin/` subpath. For a manual custom-domain build, run `ADMIN_BASE_PATH=/ npm run build`. The local default is `/`.
+5. Ensure Firebase's Authorized domains list includes `ckapp.cksc.tw`. Enter the hostname only, without a path.
 
 The workflow uses the official `checkout@v7`, `setup-node@v7`, `configure-pages@v5`, `upload-pages-artifact@v4`, and `deploy-pages@v4` actions. See [custom GitHub Pages workflows](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages), [checkout releases](https://github.com/actions/checkout/releases), and [setup-node releases](https://github.com/actions/setup-node/releases). Building and deploying the website does not require a Firebase service account. Configure credentials for the scheduled publisher separately; never include them in public configuration or website build artifacts.
 
 ## Sign-In and Administrator Permissions
 
 1. In Firebase Console → Authentication → Sign-in method, enable Google and set the project's support email address.
-2. Under Authentication → Settings → Authorized domains, add `notification.cksc.tw`. Add the domains of any additional website mirrors as well. For local development, also add `localhost` and `127.0.0.1`; new projects may not authorize local domains automatically.
+2. Under Authentication → Settings → Authorized domains, add `ckapp.cksc.tw`. Add the domains of any additional website mirrors as well. For local development, also add `localhost` and `127.0.0.1`; new projects may not authorize local domains automatically.
 3. The first owner must sign in with Google to create a Firebase Authentication account. Accounts without authorization or an invitation will see an insufficient permissions screen.
 4. Bootstrap the first owner from a trusted environment with `npm --prefix firebase run grant-admin -- --project ck-app-database --email owner@example.com --role owner`. The owner must first sign in with Google. This writes a protected owner registry record and server-issued owner claims. The website cannot create owners and does not authorize users by email domain.
 5. Click **Recheck Permissions** or sign in again after bootstrapping. Owners and enabled super administrators see **Account Management**. The header shows the current role.
@@ -102,3 +102,39 @@ Firestore schema:
 ```
 
 New announcements use server timestamps for `createdAt` and `updatedAt`, with `publishedAt` set to `null`. Firestore Rules, publication and server push delivery code are in `firebase/`. The mobile notification client lives in its separate app repository. Deploy the authenticated [Cloud Run service](firebase/cloud-run/README.md), set the public repository variable `VITE_ANNOUNCEMENTS_WORKER_URL` to its HTTPS `/run` endpoint, and rebuild the website. With no valid endpoint configured, the website permits saves but disables publication. No backend keys enter the browser. Cloud Run deployment requires an already enabled billing account; changing source or deploying the static website alone does not deploy it or disable any existing live Scheduler job.
+
+## School Calendar (行事曆)
+
+The **行事曆** page publishes the school calendar the app shows in its 行事曆, 課表 and 今天 screens, so a new term needs no app release and no edit to the Data repository. Every administrator role can use it.
+
+- **Import PDF (匯入行事曆 PDF)** reads the school's calendar PDF in the browser with pdf.js, which loads only when a file is chosen. The 重要行事 column becomes events: the term comes from the title (115學年度…第1學期 → `115-1`), each month's year from the term, departments from the ★◆▲■◎● legend, `(暫)` marks an entry tentative and 上旬/中旬/下旬/月底 marks it approximate. Staff-only entries (會議, 研習, 教研會 and similar) are set aside and can be added back in one click, and date prefixes that name no real date are listed for manual entry. The 彈性學習 column is not imported. The parser (`src/calendar-pdf.ts`) is a port of `tools/convert_calendar_pdf.py` in the app repository; on the 115學年度第1學期 PDF it produces the same 145 events.
+- **Import JSON** accepts the Data repository's `calendar/<term>.json` and this page's own **Export JSON**, which writes the same format as a backup.
+- Imported events open in a table for review: edit dates, titles, departments and flags, add or delete rows, and search. Nothing reaches the app until it is saved. Saving sorts by date and removes exact duplicates.
+- **Publish (發布到 App)** makes the term the one the app shows. Only one term is published at a time: publishing a term returns the previously published one to a draft in the same transaction. Saving a published term updates the app immediately. **Unpublish (取消發布)** returns it to a draft, and only drafts can be deleted. The app refreshes the calendar at launch and at most an hour later.
+- After publishing, **建立通知公告草稿** creates an announcement draft in 公告中心; publishing it there sends the push notification.
+- Until any term is published here, the app keeps reading the Data repository file, and app versions released before this page always do.
+- Before saving, the website checks `updatedAt` to avoid overwriting changes another administrator has already saved.
+
+Terms are stored at `schoolCalendars/{termId}`, where `termId` is `學年度-學期` such as `115-1`:
+
+```ts
+{
+  term: string,           // '115學年度第1學期'
+  status: 'draft' | 'published',
+  events: {
+    title: string,
+    startDate: string,    // 'YYYY-MM-DD', inclusive
+    endDate: string,
+    department: string | null,
+    tentative: boolean,
+    approximate: boolean
+  }[],                    // 1 to 1,000 entries
+  source: string,         // imported file name, or ''
+  createdAt: Timestamp,
+  updatedAt: Timestamp,
+  createdBy: string,      // Firebase Auth UID
+  updatedBy: string
+}
+```
+
+Anyone can read a published term, because the app reads it without signing in; drafts are visible only to administrators. Firestore Rules check the document's fields but cannot inspect each event, so the website validates entries before saving and the app skips malformed ones. Deploy the updated rules with `firebase deploy --only firestore:rules` from `firebase/`. The order of deployments does not matter: while the rules are not deployed or no term is published, the app reads the Data repository file.

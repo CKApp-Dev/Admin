@@ -1,0 +1,321 @@
+// 建中卷王's server side. A student proves they are a 建中 student by
+// typing the code mailed to ck{學號}@gl.ck.tp.edu.tw; the device's existing
+// anonymous Firebase account (the one push notifications use) then gets a
+// `studentId` custom claim, which firestore.rules checks. Only this code
+// writes students/*, the server fields of studyProfiles/* and studyGroups/*.
+//
+// Collections:
+//   studentCodes/{studentId}      pending code: hash, salt, expiry, attempts, the device, the sign-up details
+//   studentCodeDevices/{uid}      a device's recent code requests (rate limit)
+//   students/{studentId}          private: name, class, seat, email, signed-in devices, groups
+//   studyProfiles/{studentId}     seen by other students: nickname, grade, class, study status and today's total
+//   studyProfiles/{id}/days/{d}   private: one day's seconds per subject (written by the app)
+//   studyGroups/{groupId}         name, owner, members (≤ 30), invite code
+//   studyGroupCodes/{code}        invite code → group
+import { HttpsError } from 'firebase-functions/v2/https'
+
+import { CODE_TTL_MS, MAX_ATTEMPTS, REQUESTS_PER_DEVICE_PER_HOUR, codeMatches, hashCode, newCode, newInviteCode, newSalt, nextSendTimes, secondsUntilSend } from './codes.js'
+import { cleanCode, cleanGroupId, cleanGroupName, cleanInviteCode, cleanProfile, cleanStudentId, studentEmail } from './validate.js'
+
+/** Devices one student can be signed in on at once; the oldest is signed out. */
+export const MAX_DEVICES = 3
+export const MAX_GROUPS_PER_STUDENT = 5
+/** Firestore `in` queries take 30 values: the app reads a group's members in one. */
+export const MAX_GROUP_MEMBERS = 30
+
+function fail(code, message, details) {
+  return new HttpsError(code, message, details)
+}
+
+function deviceUid(request) {
+  const uid = request.auth?.uid
+  if (typeof uid !== 'string' || !uid) throw fail('unauthenticated', '請連上網路後再試一次。')
+  return uid
+}
+
+function publicFields(profile) {
+  return { nickname: profile.nickname, grade: profile.grade, classId: profile.classId }
+}
+
+/**
+ * Everything the handlers need from the outside, so tests can pass fakes.
+ * @param {{ db: FirebaseFirestore.Firestore, auth: import('firebase-admin/auth').Auth,
+ *   FieldValue: typeof import('firebase-admin/firestore').FieldValue,
+ *   sendMail: (message: { to: string, name: string, code: string, minutes: number }) => Promise<void>,
+ *   now?: () => number }} deps
+ */
+export function createHandlers({ db, auth, FieldValue, sendMail, now = Date.now }) {
+  const students = db.collection('students')
+  const profiles = db.collection('studyProfiles')
+  const codes = db.collection('studentCodes')
+  const devices = db.collection('studentCodeDevices')
+  const groups = db.collection('studyGroups')
+  const groupCodes = db.collection('studyGroupCodes')
+
+  async function setStudentClaim(uid, studentId) {
+    const user = await auth.getUser(uid)
+    const claims = { ...(user.customClaims ?? {}) }
+    if (studentId) claims.studentId = studentId
+    else delete claims.studentId
+    await auth.setCustomUserClaims(uid, claims)
+  }
+
+  /** Clears the claim of devices that were signed out of `studentId`, unless they moved on to another student. */
+  async function clearClaims(uids, studentId) {
+    await Promise.all(uids.map(async (uid) => {
+      try {
+        const user = await auth.getUser(uid)
+        if (user.customClaims?.studentId === studentId) await setStudentClaim(uid, '')
+      } catch {
+        // The device's account is gone: nothing to clear.
+      }
+    }))
+  }
+
+  /**
+   * The signed-in student, checked against students/{id}.uids rather than
+   * the token alone, so a sign-out applies at once, not when the token expires.
+   */
+  async function requireStudent(request) {
+    const uid = deviceUid(request)
+    const studentId = cleanStudentId(request.auth?.token?.studentId)
+    if (studentId) {
+      const snapshot = await students.doc(studentId).get()
+      if (snapshot.exists && (snapshot.data().uids ?? []).includes(uid)) return { uid, studentId, student: snapshot.data() }
+    }
+    throw fail('permission-denied', '請先完成建中學生驗證。')
+  }
+
+  return {
+    /** Mails a code to the school account of the given 學號. */
+    async requestCode(request) {
+      const uid = deviceUid(request)
+      const studentId = cleanStudentId(request.data?.studentId)
+      const profile = cleanProfile(request.data)
+      if (!studentId) throw fail('invalid-argument', '學號應為 6 到 8 位數字。')
+      if (!profile) throw fail('invalid-argument', '請確認年級、班級、座號、姓名與暱稱都填寫正確。')
+      const email = studentEmail(studentId)
+      const time = now()
+      const code = newCode()
+      const salt = newSalt()
+
+      await db.runTransaction(async (tx) => {
+        const [pending, device] = await Promise.all([tx.get(codes.doc(studentId)), tx.get(devices.doc(uid))])
+        const deviceTimes = nextSendTimes(device.data()?.times, time, { interval: 0, perHour: REQUESTS_PER_DEVICE_PER_HOUR })
+        if (!deviceTimes) throw fail('resource-exhausted', '這支手機申請太多次了，請一小時後再試。')
+        const previous = pending.data()?.sendTimes
+        const sendTimes = nextSendTimes(previous, time)
+        if (!sendTimes) {
+          const wait = secondsUntilSend(previous, time)
+          throw fail('resource-exhausted', wait > 60 ? `寄太多次了，請 ${Math.ceil(wait / 60)} 分鐘後再試。` : `請 ${wait} 秒後再重寄。`, { retryAfter: wait })
+        }
+        tx.set(devices.doc(uid), { times: deviceTimes })
+        // A new code replaces the old one and is tied to the device that asked for it.
+        tx.set(codes.doc(studentId), {
+          uid, salt, codeHash: hashCode(code, salt), expiresAt: time + CODE_TTL_MS, attempts: 0, sendTimes, profile,
+        })
+      })
+
+      try {
+        await sendMail({ to: email, name: profile.name, code, minutes: CODE_TTL_MS / 60_000 })
+      } catch (error) {
+        console.error('Verification email failed', { studentId, error: error?.name ?? 'Error' })
+        throw fail('unavailable', '驗證信寄送失敗，請稍後再試。')
+      }
+      return { email, expiresInSeconds: CODE_TTL_MS / 1000 }
+    },
+
+    /** Checks the typed code; on success the device becomes this student's. */
+    async verifyCode(request) {
+      const uid = deviceUid(request)
+      const studentId = cleanStudentId(request.data?.studentId)
+      const code = cleanCode(request.data?.code)
+      if (!studentId || !code) throw fail('invalid-argument', '請輸入信中的 6 位數驗證碼。')
+      // The claim the device holds now, which may name another student.
+      const previousId = cleanStudentId((await auth.getUser(uid)).customClaims?.studentId)
+      const time = now()
+
+      const outcome = await db.runTransaction(async (tx) => {
+        const reads = [tx.get(codes.doc(studentId)), tx.get(students.doc(studentId)), tx.get(profiles.doc(studentId))]
+        if (previousId && previousId !== studentId) reads.push(tx.get(students.doc(previousId)))
+        const [pending, student, profile, previousStudent] = await Promise.all(reads)
+        const data = pending.data()
+        if (!pending.exists || data.uid !== uid) return { error: fail('failed-precondition', '請先按「寄送驗證碼」。') }
+        if (data.expiresAt < time) {
+          tx.delete(pending.ref)
+          return { error: fail('deadline-exceeded', '驗證碼已過期，請重新寄送。') }
+        }
+        if (!codeMatches(code, data.salt, data.codeHash)) {
+          const attempts = (data.attempts ?? 0) + 1
+          if (attempts >= MAX_ATTEMPTS) {
+            // Burnt; sendTimes go with it, but the device limit still holds.
+            tx.delete(pending.ref)
+            return { error: fail('resource-exhausted', '錯誤次數太多，請重新寄送驗證碼。') }
+          }
+          tx.update(pending.ref, { attempts })
+          return { error: fail('invalid-argument', `驗證碼不正確，還可以再試 ${MAX_ATTEMPTS - attempts} 次。`) }
+        }
+
+        const details = data.profile
+        const signedIn = [...(student.data()?.uids ?? []).filter((other) => other !== uid), uid]
+        const signedOut = signedIn.slice(0, Math.max(0, signedIn.length - MAX_DEVICES))
+        const uids = signedIn.slice(signedOut.length)
+        tx.delete(pending.ref)
+        tx.set(students.doc(studentId), {
+          studentId,
+          email: studentEmail(studentId),
+          ...details,
+          uids,
+          groupIds: student.data()?.groupIds ?? [],
+          verifiedAt: FieldValue.serverTimestamp(),
+          updatedAt: FieldValue.serverTimestamp(),
+        })
+        if (profile.exists) {
+          tx.update(profile.ref, { ...publicFields(details) })
+        } else {
+          tx.set(profile.ref, {
+            ...publicFields(details),
+            status: 'idle',
+            subject: '',
+            statusSince: FieldValue.serverTimestamp(),
+            day: '',
+            daySeconds: 0,
+            updatedAt: FieldValue.serverTimestamp(),
+          })
+        }
+        if (previousStudent?.exists) {
+          tx.update(previousStudent.ref, { uids: FieldValue.arrayRemove(uid) })
+        }
+        return { signedOut }
+      })
+      if (outcome.error) throw outcome.error
+
+      await setStudentClaim(uid, studentId)
+      await clearClaims(outcome.signedOut, studentId)
+      return { studentId }
+    },
+
+    /** Changes class, seat, name or nickname (e.g. in a new school year). */
+    async updateProfile(request) {
+      const { studentId } = await requireStudent(request)
+      const details = cleanProfile(request.data)
+      if (!details) throw fail('invalid-argument', '請確認年級、班級、座號、姓名與暱稱都填寫正確。')
+      const batch = db.batch()
+      batch.update(students.doc(studentId), { ...details, updatedAt: FieldValue.serverTimestamp() })
+      batch.update(profiles.doc(studentId), publicFields(details))
+      await batch.commit()
+      return { ok: true }
+    },
+
+    /** Signs this device out; the account and its study time stay. */
+    async signOut(request) {
+      const uid = deviceUid(request)
+      const studentId = cleanStudentId((await auth.getUser(uid)).customClaims?.studentId)
+      if (studentId) {
+        const remaining = await db.runTransaction(async (tx) => {
+          const snapshot = await tx.get(students.doc(studentId))
+          if (!snapshot.exists) return 0
+          const uids = (snapshot.data().uids ?? []).filter((other) => other !== uid)
+          tx.update(snapshot.ref, { uids })
+          return uids.length
+        })
+        // Nobody can still be studying on a device that is signed out.
+        if (remaining === 0) {
+          await profiles.doc(studentId).update({ status: 'idle', subject: '', statusSince: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() }).catch(() => {})
+        }
+      }
+      await setStudentClaim(uid, '')
+      return { ok: true }
+    },
+
+    /** Deletes the student's data everywhere and signs every device out. */
+    async deleteAccount(request) {
+      const { studentId, student } = await requireStudent(request)
+      for (const groupId of student.groupIds ?? []) await leaveGroup(studentId, groupId)
+      await db.recursiveDelete(profiles.doc(studentId))
+      await students.doc(studentId).delete()
+      await codes.doc(studentId).delete()
+      await clearClaims(student.uids ?? [], studentId)
+      return { ok: true }
+    },
+
+    async createGroup(request) {
+      const { studentId } = await requireStudent(request)
+      const name = cleanGroupName(request.data?.name)
+      if (!name) throw fail('invalid-argument', '群組名稱需要 1 到 20 個字。')
+      const group = groups.doc()
+      const inviteCode = await db.runTransaction(async (tx) => {
+        const student = await tx.get(students.doc(studentId))
+        if ((student.data()?.groupIds ?? []).length >= MAX_GROUPS_PER_STUDENT) {
+          throw fail('resource-exhausted', `最多只能加入 ${MAX_GROUPS_PER_STUDENT} 個群組。`)
+        }
+        let code = ''
+        for (let tries = 0; tries < 8 && !code; tries += 1) {
+          const candidate = newInviteCode()
+          if (!(await tx.get(groupCodes.doc(candidate))).exists) code = candidate
+        }
+        if (!code) throw fail('unavailable', '請再試一次。')
+        tx.set(group, {
+          name, ownerId: studentId, memberIds: [studentId], inviteCode: code,
+          createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(),
+        })
+        tx.set(groupCodes.doc(code), { groupId: group.id })
+        tx.update(student.ref, { groupIds: FieldValue.arrayUnion(group.id) })
+        return code
+      })
+      return { groupId: group.id, inviteCode }
+    },
+
+    async joinGroup(request) {
+      const { studentId } = await requireStudent(request)
+      const inviteCode = cleanInviteCode(request.data?.inviteCode)
+      if (!inviteCode) throw fail('invalid-argument', '邀請碼是 6 個英文字母或數字。')
+      const groupId = await db.runTransaction(async (tx) => {
+        const link = await tx.get(groupCodes.doc(inviteCode))
+        const id = cleanGroupId(link.data()?.groupId)
+        if (!id) throw fail('not-found', '找不到這個邀請碼的群組。')
+        const [group, student] = await Promise.all([tx.get(groups.doc(id)), tx.get(students.doc(studentId))])
+        if (!group.exists) throw fail('not-found', '找不到這個邀請碼的群組。')
+        const members = group.data().memberIds ?? []
+        if (members.includes(studentId)) return id
+        if (members.length >= MAX_GROUP_MEMBERS) throw fail('resource-exhausted', `這個群組已滿 ${MAX_GROUP_MEMBERS} 人。`)
+        if ((student.data()?.groupIds ?? []).length >= MAX_GROUPS_PER_STUDENT) {
+          throw fail('resource-exhausted', `最多只能加入 ${MAX_GROUPS_PER_STUDENT} 個群組。`)
+        }
+        tx.update(group.ref, { memberIds: FieldValue.arrayUnion(studentId), updatedAt: FieldValue.serverTimestamp() })
+        tx.update(student.ref, { groupIds: FieldValue.arrayUnion(id) })
+        return id
+      })
+      return { groupId }
+    },
+
+    async leaveGroup(request) {
+      const { studentId } = await requireStudent(request)
+      const groupId = cleanGroupId(request.data?.groupId)
+      if (!groupId) throw fail('invalid-argument', '找不到這個群組。')
+      await leaveGroup(studentId, groupId)
+      return { ok: true }
+    },
+  }
+
+  /** Removes the student; the last one out deletes the group, and an owner leaving hands it on. */
+  async function leaveGroup(studentId, groupId) {
+    await db.runTransaction(async (tx) => {
+      const group = await tx.get(groups.doc(groupId))
+      tx.update(students.doc(studentId), { groupIds: FieldValue.arrayRemove(groupId) })
+      if (!group.exists) return
+      const data = group.data()
+      const members = (data.memberIds ?? []).filter((id) => id !== studentId)
+      if (members.length === 0) {
+        tx.delete(group.ref)
+        if (data.inviteCode) tx.delete(groupCodes.doc(data.inviteCode))
+        return
+      }
+      tx.update(group.ref, {
+        memberIds: members,
+        ownerId: data.ownerId === studentId ? members[0] : data.ownerId,
+        updatedAt: FieldValue.serverTimestamp(),
+      })
+    })
+  }
+}
