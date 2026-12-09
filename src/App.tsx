@@ -7,6 +7,7 @@ import { createManualPublisher, publicationEndpoint } from './publication';
 import { Brand, Icon } from './ui';
 import { deriveAccess, ROLE_LABELS, type AccountRole } from './accounts-domain';
 import AccountManagement from './AccountManagement';
+import CalendarManagement from './CalendarManagement';
 import { editorFor, emptyEditor, formatDate, STATUS_LABELS, validateEditor, type Announcement, type AnnouncementStatus, type EditorValues, type SaveAction } from './domain';
 
 const workerEndpoint = import.meta.env.VITE_ANNOUNCEMENTS_WORKER_URL ?? '';
@@ -14,7 +15,7 @@ const publicationConfigured = publicationEndpoint(workerEndpoint) !== null;
 const processPublications = createManualPublisher(workerEndpoint);
 
 function Gate({ children }: { children: ReactNode }) {
-  return <div className="gate-page"><header className="gate-header"><Brand /><span className="header-label">公告管理平台</span></header><main className="gate-wrap"><div className="gate-intro"><p className="eyebrow">CONNECTED CAMPUS</p><h1>讓重要消息，<br />傳遞到位。</h1><p>從一則校園消息到每個人的手機，<br />在這裡建立、排程與管理 CK APP 公告</p><div className="gate-points"><span><Icon name="file" />編輯公告</span><span><Icon name="clock" />預約發布</span><span><Icon name="bell" />手機通知</span></div><span className="gate-grid" aria-hidden="true" /></div><section className="gate-card">{children}</section></main><footer className="gate-footer">CK APP · 你的校園助理<span>僅供授權管理員使用</span></footer></div>;
+  return <div className="gate-page"><header className="gate-header"><Brand /><span className="header-label">公告管理平台</span></header><main className="gate-wrap"><div className="gate-intro"><p className="eyebrow">CONNECTED CAMPUS</p><h1>讓重要消息，<br />傳遞到位。</h1><p>從一則校園消息到每個人的手機，<br />在這裡建立、排程與管理 CK APP 公告</p><div className="gate-points"><span><Icon name="file" />編輯公告</span><span><Icon name="clock" />預約發布</span><span><Icon name="bell" />手機通知</span><span><Icon name="calendar" />學校行事曆</span></div><span className="gate-grid" aria-hidden="true" /></div><section className="gate-card">{children}</section></main><footer className="gate-footer">CK APP · 你的校園助理<span>僅供授權管理員使用</span></footer></div>;
 }
 
 function SetupRequired() {
@@ -29,7 +30,7 @@ function AuthenticatedApp() {
   const [signingIn, setSigningIn] = useState(false);
   const [popupBlocked, setPopupBlocked] = useState(false);
   const [authRetry, setAuthRetry] = useState(0);
-  const [page, setPage] = useState<'announcements' | 'accounts'>('announcements');
+  const [page, setPage] = useState<'announcements' | 'calendar' | 'accounts'>('announcements');
   const observedUid = useRef<string | null>(null);
   useEffect(() => {
     let active = true;
@@ -86,7 +87,8 @@ function AuthenticatedApp() {
     return () => { active = false; unsubscribe(); unsubscribeInvitation(); };
   }, [authRetry]);
   useEffect(() => {
-    if (!session.canManageAccounts || session.status !== 'admin') setPage('announcements');
+    if (session.status !== 'admin') setPage('announcements');
+    else if (!session.canManageAccounts) setPage(previous => (previous === 'accounts' ? 'announcements' : previous));
   }, [session.canManageAccounts, session.status]);
 
   async function login(redirect = false) {
@@ -109,7 +111,7 @@ function AuthenticatedApp() {
     try { await session.user?.getIdToken(true); setAuthRetry(previous => previous + 1); } catch (error) { setAuthError(friendlyError(error)); }
     finally { setSigningIn(false); }
   }
-  if (session.status === 'admin' && session.user) return <div className="dashboard"><header className="app-header"><Brand /><div className="header-divider" /><nav className="admin-navigation" aria-label="管理導覽"><button className={page === 'announcements' ? 'navigation-tab active' : 'navigation-tab'} aria-current={page === 'announcements' ? 'page' : undefined} onClick={() => setPage('announcements')}>公告中心</button>{session.canManageAccounts && <button className={page === 'accounts' ? 'navigation-tab active' : 'navigation-tab'} aria-current={page === 'accounts' ? 'page' : undefined} onClick={() => setPage('accounts')}>帳戶管理</button>}</nav><div className="user-area"><span className="admin-tag"><Icon name="shield" size={14} />{ROLE_LABELS[session.role ?? 'admin']}</span><span className="user-email" title={session.user.email ?? ''}>{session.user.email}</span><button className="icon-button" onClick={() => void refresh()} aria-label="重新確認權限" disabled={signingIn}><Icon name="refresh" size={17} /></button><button className="icon-button" onClick={() => void logout()} aria-label="登出"><Icon name="logout" /></button></div></header><div hidden={page !== 'announcements'}><Dashboard user={session.user} authError={authError} /></div>{session.canManageAccounts && session.role && <div hidden={page !== 'accounts'}><AccountManagement user={session.user} role={session.role} /></div>}</div>;
+  if (session.status === 'admin' && session.user) return <div className="dashboard"><header className="app-header"><Brand /><div className="header-divider" /><nav className="admin-navigation" aria-label="管理導覽"><button className={page === 'announcements' ? 'navigation-tab active' : 'navigation-tab'} aria-current={page === 'announcements' ? 'page' : undefined} onClick={() => setPage('announcements')}>公告中心</button><button className={page === 'calendar' ? 'navigation-tab active' : 'navigation-tab'} aria-current={page === 'calendar' ? 'page' : undefined} onClick={() => setPage('calendar')}>行事曆</button>{session.canManageAccounts &&<button className={page === 'accounts' ? 'navigation-tab active' : 'navigation-tab'} aria-current={page === 'accounts' ? 'page' : undefined} onClick={() => setPage('accounts')}>帳戶管理</button>}</nav><div className="user-area"><span className="admin-tag"><Icon name="shield" size={14} />{ROLE_LABELS[session.role ?? 'admin']}</span><span className="user-email" title={session.user.email ?? ''}>{session.user.email}</span><button className="icon-button" onClick={() => void refresh()} aria-label="重新確認權限" disabled={signingIn}><Icon name="refresh" size={17} /></button><button className="icon-button" onClick={() => void logout()} aria-label="登出"><Icon name="logout" /></button></div></header><div hidden={page !== 'announcements'}><Dashboard user={session.user} authError={authError} /></div><div hidden={page !== 'calendar'}><CalendarManagement user={session.user} onOpenAnnouncements={() => setPage('announcements')} /></div>{session.canManageAccounts && session.role && <div hidden={page !== 'accounts'}><AccountManagement user={session.user} role={session.role} /></div>}</div>;
   return <Gate><div className="gate-icon"><Icon name="shield" size={25} /></div><p className="eyebrow">ADMIN ACCESS</p><h2>{session.status === 'denied' ? '此帳戶尚未獲得授權' : session.status === 'loading' ? '正在確認登入狀態' : session.status === 'error' ? '無法確認管理員權限' : '歡迎回來'}</h2>
     {session.status === 'loading' ? <p className="muted" role="status">正在安全連線，請稍候…</p> : session.status === 'signed-out' ? <><p className="muted">使用已授權的 Google 帳戶登入，<br />開始管理 App 的最新消息</p><button className="button primary login-button" onClick={() => void login()} disabled={signingIn}><span className="google-icon" aria-hidden="true">G</span>{signingIn ? '正在登入…' : '使用 Google 帳戶登入'}<Icon name="arrow" /></button>{popupBlocked && redirectEnabled && <button className="button secondary full" onClick={() => void login(true)} disabled={signingIn}>改用整頁登入</button>}<p className="small muted gate-note">登入後仍需具備專案管理者授予的管理員權限。</p></> : <><p className="muted">{session.user?.email && <strong className="account-email">{session.user.email}<br /></strong>}請聯絡專案管理者確認此帳戶的管理員權限。授權完成後可重新確認。</p><button className="button primary full" onClick={() => void refresh()} disabled={signingIn}><Icon name="refresh" />重新確認權限</button><button className="button secondary full" onClick={() => void logout()}><Icon name="logout" />登出並切換帳戶</button></>}
     {authError && <p role="alert" className="notice error">{authError}</p>}

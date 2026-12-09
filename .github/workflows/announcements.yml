@@ -1,4 +1,4 @@
-# Copy to .github/workflows/announcements.yml in CKApp-Dev/Notification.
+# Copy to .github/workflows/announcements.yml in CKApp-Dev/Admin.
 # This repository's root contains the admin website; the worker is firebase/worker.
 name: Publish announcements and send notifications
 
@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   announcements:
-    if: github.event_name == 'workflow_dispatch' && github.repository == 'CKApp-Dev/Notification' && github.repository_id == '1413866797' && github.repository_owner_id == '176317633' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'CKApp-Dev/Admin' && github.repository_id == '1413866797' && github.repository_owner_id == '176317633' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

@@ -1,0 +1,23 @@
+{
+  "name": "ck-students-functions",
+  "description": "建中卷王: student verification by school email, study status and study groups for CK APP.",
+  "private": true,
+  "type": "module",
+  "main": "src/index.js",
+  "engines": {
+    "node": "22"
+  },
+  "scripts": {
+    "test": "node --test \"test/*.test.js\"",
+    "test:emulator": "firebase emulators:exec --config ../firebase.json --project demo-ck-announcements --only firestore,auth 'node --test --test-concurrency=1 test-emulator/*.test.js'"
+  },
+  "dependencies": {
+    "@aws-sdk/client-sesv2": "^3.1159.0",
+    "firebase-admin": "^13.6.0",
+    "firebase-functions": "^7.0.0"
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "^5.0.2",
+    "firebase": "^12.19.0"
+  }
+}

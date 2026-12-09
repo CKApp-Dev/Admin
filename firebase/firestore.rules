@@ -102,6 +102,34 @@ service cloud.firestore {
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt'])));
       allow delete: if isAdmin() && resource.data.status in ['draft', 'scheduled'];
     }
+    // The school 行事曆, one document per term (115-1 = 115學年度第1學期). The
+    // app reads the published term; the website keeps at most one published.
+    // Rules cannot loop over `events`, so the app and website check each entry.
+    function validSchoolCalendar(term, data) {
+      return data.keys().hasAll(['term', 'status', 'events', 'source', 'createdAt', 'updatedAt', 'createdBy', 'updatedBy'])
+        && data.keys().hasOnly(['term', 'status', 'events', 'source', 'createdAt', 'updatedAt', 'createdBy', 'updatedBy'])
+        && term.matches('[0-9]{3}-[12]')
+        && data.term is string && data.term.size() > 0 && data.term.size() <= 40
+        && data.status in ['draft', 'published']
+        && data.events is list && data.events.size() > 0 && data.events.size() <= 1000
+        && data.source is string && data.source.size() <= 200
+        && data.createdAt is timestamp && data.updatedAt is timestamp
+        && data.createdBy is string && data.updatedBy is string;
+    }
+    match /schoolCalendars/{term} {
+      allow get, list: if isAdmin() || resource.data.status == 'published';
+      allow create: if isAdmin() && validSchoolCalendar(term, request.resource.data)
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.updatedBy == request.auth.uid
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+      allow update: if isAdmin() && validSchoolCalendar(term, request.resource.data)
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.createdBy == resource.data.createdBy
+        && request.resource.data.updatedBy == request.auth.uid
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if isAdmin() && resource.data.status == 'draft';
+    }
     match /devices/{uid} {
       function ownsDevice() {
         return request.auth != null && request.auth.uid == uid
@@ -119,6 +147,66 @@ service cloud.firestore {
       allow create, update: if ownsDevice() && validDevice(request.resource.data);
       allow delete: if ownsDevice();
       allow list: if false;
+    }
+    // 建中卷王 (CK APP). A device's anonymous account gets the `studentId`
+    // claim from firebase/students once the student types the code mailed to
+    // ck{學號}@gl.ck.tp.edu.tw. Only those functions write students/*, the
+    // server fields of studyProfiles/* and studyGroups/*; studentCodes/*,
+    // studentCodeDevices/* and studyGroupCodes/* fall to the default deny.
+    function studentId() {
+      return request.auth != null ? request.auth.token.get('studentId', '') : '';
+    }
+    function isStudent() {
+      return studentId() is string && studentId().matches('[0-9]{6,8}');
+    }
+    function isStudentNamed(id) {
+      return isStudent() && studentId() == id;
+    }
+    match /students/{id} {
+      allow get: if isStudentNamed(id);
+      allow list, write: if false;
+    }
+    match /studyProfiles/{id} {
+      // The app may change only its study status. Each write starts the
+      // status again at request.time (the app adds the time studied since the
+      // last write to daySeconds), so a viewer's live total is daySeconds
+      // plus the time since statusSince. Today's total cannot grow faster than
+      // the time since the last write, plus two minutes for a slow network.
+      function validStudy(after, before) {
+        let elapsedMs = request.time.toMillis() - before.updatedAt.toMillis();
+        let gained = after.daySeconds - (after.day == before.day ? before.daySeconds : 0);
+        return after.diff(before).affectedKeys().hasOnly(['status', 'subject', 'statusSince', 'day', 'daySeconds', 'updatedAt'])
+          && after.status in ['idle', 'studying']
+          && after.subject is string && after.subject.size() <= 20
+          && (after.status == 'studying' || after.subject == '')
+          && after.statusSince == request.time
+          && after.updatedAt == request.time
+          && after.day is string && after.day.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}') && after.day >= before.day
+          && after.daySeconds is int && after.daySeconds >= 0 && after.daySeconds <= 86400
+          && gained >= 0 && gained * 1000 <= elapsedMs + 120000;
+      }
+      allow get, list: if isStudent();
+      allow update: if isStudentNamed(id) && validStudy(request.resource.data, resource.data);
+      allow create, delete: if false;
+      // One day's seconds per subject, seen only by the student.
+      match /days/{day} {
+        function validDay(data) {
+          return data.keys().hasAll(['subjects', 'total', 'updatedAt'])
+            && data.keys().hasOnly(['subjects', 'total', 'updatedAt'])
+            && data.subjects is map && data.subjects.size() <= 30
+            && data.total is int && data.total >= 0 && data.total <= 86400
+            && data.updatedAt == request.time;
+        }
+        allow get, list: if isStudentNamed(id);
+        allow create, update: if isStudentNamed(id) && day.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')
+          && validDay(request.resource.data);
+        allow delete: if false;
+      }
+    }
+    match /studyGroups/{groupId} {
+      // Queries must filter memberIds array-contains the student's own id.
+      allow get, list: if isStudent() && studentId() in resource.data.memberIds;
+      allow write: if false;
     }
     // Jobs, batches, token deduplication and receipts belong only to the Admin SDK.
     match /{document=**} { allow read, write: if false; }

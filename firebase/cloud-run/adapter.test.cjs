@@ -78,7 +78,7 @@ test('missing and other origins cannot authenticate or start work', async () => 
   const handler = createHandler(async () => { called++; }, {
     authorize: async () => { authenticated++; return 'authorized'; },
   });
-  for (const origin of [undefined, 'null', 'http://notification.cksc.tw', 'https://notification.cksc.tw.evil.example']) {
+  for (const origin of [undefined, 'null', 'http://ckapp.cksc.tw', 'https://ckapp.cksc.tw.evil.example']) {
     for (const method of ['POST', 'OPTIONS']) {
       const reply = response();
       await handler(request({ method, headers: { origin, 'access-control-request-method': 'POST' } }), reply);
@@ -171,7 +171,7 @@ test('other methods and unknown paths cannot authenticate or start work', async 
 
 test('handler requires explicit authorization and rejects broad or insecure origin configuration', () => {
   assert.throws(() => createHandler(async () => {}), /authorization/);
-  for (const allowedOrigin of ['*', 'http://notification.cksc.tw', 'https://notification.cksc.tw/', 'https://user:pass@notification.cksc.tw']) {
+  for (const allowedOrigin of ['*', 'http://ckapp.cksc.tw', 'https://ckapp.cksc.tw/', 'https://user:pass@ckapp.cksc.tw']) {
     assert.throws(() => createHandler(async () => {}, { authorize: async () => 'authorized', allowedOrigin }));
   }
 });

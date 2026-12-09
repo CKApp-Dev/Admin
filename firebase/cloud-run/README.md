@@ -6,7 +6,7 @@ The admin website calls `POST /run` once when an administrator presses **立即�
 
 Cloud Run accepts browser transport using `--no-invoker-iam-check`; the application rejects work without a valid Firebase ID token and server-side administrator authorization. Every POST verifies the token for `ck-app-database`, then checks trusted owner claims or the verified Google user's current enabled `adminAccounts` membership with role `admin` or `super_admin`. A standalone admin claim does not grant access. Disabling or deleting a membership denies subsequent worker requests even with an existing token. Owner claim changes take effect when the old token expires. See [Firebase ID-token verification](https://firebase.google.com/docs/auth/admin/verify-id-tokens) and [Cloud Run transport access](https://docs.cloud.google.com/run/docs/authenticating/public).
 
-CORS is pinned to `https://notification.cksc.tw`. Preflight requests never invoke work. No service-account key or operator token is sent to the browser. Provider/token error details are redacted. The runtime uses its existing service-account Firestore permissions. Optional `EXPO_ACCESS_TOKEN` remains server-side.
+CORS is pinned to `https://ckapp.cksc.tw`. Preflight requests never invoke work. No service-account key or operator token is sent to the browser. Provider/token error details are redacted. The runtime uses its existing service-account Firestore permissions. Optional `EXPO_ACCESS_TOKEN` remains server-side.
 
 ## Deployment
 

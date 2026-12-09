@@ -4,7 +4,7 @@ The app and admin website share Firestore in `ck-app-database`. The worker in `f
 
 Cloud Run requires an already enabled billing account, has zero minimum instances and one maximum instance, and performs no worker calls during startup or deployment. Source preparation does not deploy resources, enable billing, remove live schedules, or invoke publication. Before rollout, disable the old GitHub cron on the default branch and pause any existing Cloud Scheduler job. GitHub **Run workflow** remains a separate manual operator fallback and does not require Cloud Run.
 
-The independent admin repository is `CKApp-Dev/Notification`, hosted at https://notification.cksc.tw. Its root contains the website and this entire `firebase/` directory lives beneath it. Copy `github-actions/announcements.yml` to that repository's `.github/workflows/announcements.yml` and keep `main` as its default branch.
+The independent admin repository is `CKApp-Dev/Admin`, hosted at https://ckapp.cksc.tw. Its root contains the website and this entire `firebase/` directory lives beneath it. Copy `github-actions/announcements.yml` to that repository's `.github/workflows/announcements.yml` and keep `main` as its default branch.
 
 ## Publication and delivery
 
@@ -76,7 +76,7 @@ The fixed-project helper `scripts/configure-github-wif.mjs --owner-id 176317633`
 
 ```sh
 PROJECT_ID='ck-app-database'
-GITHUB_REPOSITORY='CKApp-Dev/Notification'
+GITHUB_REPOSITORY='CKApp-Dev/Admin'
 GITHUB_REPOSITORY_ID="$(gh api "repos/${GITHUB_REPOSITORY}" --jq '.id')"
 GITHUB_OWNER_ID="$(gh api "repos/${GITHUB_REPOSITORY}" --jq '.owner.id')"
 GITHUB_WORKFLOW_REF="${GITHUB_REPOSITORY}/.github/workflows/announcements.yml@refs/heads/main"

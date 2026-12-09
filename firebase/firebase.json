@@ -10,6 +10,24 @@
     "ui": {
       "enabled": false
     },
-    "singleProjectMode": true
-  }
+    "singleProjectMode": true,
+    "auth": {
+      "port": 9099
+    },
+    "functions": {
+      "port": 5001
+    }
+  },
+  "functions": [
+    {
+      "source": "students",
+      "codebase": "students",
+      "ignore": [
+        "node_modules",
+        ".git",
+        "test",
+        "*.local"
+      ]
+    }
+  ]
 }

@@ -1,6 +1,6 @@
 'use strict';
 
-const DEFAULT_ALLOWED_ORIGIN = 'https://notification.cksc.tw';
+const DEFAULT_ALLOWED_ORIGIN = 'https://ckapp.cksc.tw';
 const PREFLIGHT_HEADERS = new Set(['authorization', 'content-type']);
 
 function createHandler(runWorker, { authorize, allowedOrigin = DEFAULT_ALLOWED_ORIGIN, logger = console } = {}) {

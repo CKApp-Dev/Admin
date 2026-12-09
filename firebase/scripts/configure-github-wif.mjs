@@ -10,7 +10,7 @@ import { resolve } from 'node:path';
 
 const PROJECT_ID = 'ck-app-database';
 const PROJECT_NUMBER = '253500838094';
-const REPOSITORY = 'CKApp-Dev/Notification';
+const REPOSITORY = 'CKApp-Dev/Admin';
 const REPOSITORY_ID = '1413866797';
 const REPOSITORY_OWNER_ID = '176317633';
 const POOL_ID = 'github-announcements';
@@ -56,7 +56,7 @@ export function configuration(ownerId) {
     principal: `principalSet://iam.googleapis.com/${pool}/attribute.repository_id/${REPOSITORY_ID}`,
     providerConfig: {
       displayName: 'CK announcements GitHub Actions',
-      description: 'Only the approved CKApp-Dev/Notification main-branch announcement workflow.',
+      description: 'Only the approved CKApp-Dev/Admin main-branch announcement workflow.',
       attributeMapping: {
         'google.subject': 'assertion.sub',
         'attribute.repository': 'assertion.repository',
@@ -245,7 +245,7 @@ async function provision(config, token) {
     () => request(IAM, config.pool),
     async () => waitForOperation(request, IAM, await request(IAM,
       `projects/${PROJECT_NUMBER}/locations/global/workloadIdentityPools?workloadIdentityPoolId=${POOL_ID}`,
-      'POST', { displayName: 'CK announcements GitHub', description: 'Dedicated to the CKApp-Dev/Notification announcement workflow.' }), config),
+      'POST', { displayName: 'CK announcements GitHub', description: 'Dedicated to the CKApp-Dev/Admin announcement workflow.' }), config),
   );
   activeResource(pool, config.pool, 'workload pool');
   verifyDedicatedPool(await listProviders(request, config), config.provider);
