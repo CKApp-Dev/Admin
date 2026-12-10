@@ -364,7 +364,7 @@ export function createHandlers({ db, auth, FieldValue, sendMail, now = Date.now 
       const inviteCode = await db.runTransaction(async (tx) => {
         const student = await tx.get(students.doc(studentId))
         if ((student.data()?.meetingIds ?? []).length >= MAX_MEETINGS_PER_STUDENT) {
-          throw fail('resource-exhausted', `最多只能加入 ${MAX_MEETINGS_PER_STUDENT} 個聚會，請先離開已經結束的。`)
+          throw fail('resource-exhausted', `最多只能加入 ${MAX_MEETINGS_PER_STUDENT} 個會議，請先離開已經結束的。`)
         }
         const code = await freeInviteCode(tx, meetingCodes)
         tx.set(meeting, {
@@ -385,14 +385,14 @@ export function createHandlers({ db, auth, FieldValue, sendMail, now = Date.now 
       const meetingId = await db.runTransaction(async (tx) => {
         const link = await tx.get(meetingCodes.doc(inviteCode))
         const id = cleanGroupId(link.data()?.meetingId)
-        if (!id) throw fail('not-found', '找不到這個邀請碼的聚會。')
+        if (!id) throw fail('not-found', '找不到這個邀請碼的會議。')
         const [meeting, student] = await Promise.all([tx.get(meetings.doc(id)), tx.get(students.doc(studentId))])
-        if (!meeting.exists) throw fail('not-found', '找不到這個邀請碼的聚會。')
+        if (!meeting.exists) throw fail('not-found', '找不到這個邀請碼的會議。')
         const members = meeting.data().memberIds ?? []
         if (members.includes(studentId)) return id
-        if (members.length >= MAX_MEETING_MEMBERS) throw fail('resource-exhausted', `這個聚會已滿 ${MAX_MEETING_MEMBERS} 人。`)
+        if (members.length >= MAX_MEETING_MEMBERS) throw fail('resource-exhausted', `這個會議已滿 ${MAX_MEETING_MEMBERS} 人。`)
         if ((student.data()?.meetingIds ?? []).length >= MAX_MEETINGS_PER_STUDENT) {
-          throw fail('resource-exhausted', `最多只能加入 ${MAX_MEETINGS_PER_STUDENT} 個聚會，請先離開已經結束的。`)
+          throw fail('resource-exhausted', `最多只能加入 ${MAX_MEETINGS_PER_STUDENT} 個會議，請先離開已經結束的。`)
         }
         tx.update(meeting.ref, { memberIds: FieldValue.arrayUnion(studentId), updatedAt: FieldValue.serverTimestamp() })
         tx.update(student.ref, { meetingIds: FieldValue.arrayUnion(id) })
@@ -408,10 +408,10 @@ export function createHandlers({ db, auth, FieldValue, sendMail, now = Date.now 
     async updateMeeting(request) {
       const { studentId } = await requireStudent(request)
       const meetingId = cleanGroupId(request.data?.meetingId)
-      if (!meetingId) throw fail('invalid-argument', '找不到這個聚會。')
+      if (!meetingId) throw fail('invalid-argument', '找不到這個會議。')
       await db.runTransaction(async (tx) => {
         const meeting = await tx.get(meetings.doc(meetingId))
-        if (!meeting.exists || !(meeting.data().memberIds ?? []).includes(studentId)) throw fail('not-found', '找不到這個聚會。')
+        if (!meeting.exists || !(meeting.data().memberIds ?? []).includes(studentId)) throw fail('not-found', '找不到這個會議。')
         const fields = meetingFields(request.data, meeting.data())
         tx.update(meeting.ref, { ...fields, updatedAt: FieldValue.serverTimestamp() })
       })
@@ -421,7 +421,7 @@ export function createHandlers({ db, auth, FieldValue, sendMail, now = Date.now 
     async leaveMeeting(request) {
       const { studentId } = await requireStudent(request)
       const meetingId = cleanGroupId(request.data?.meetingId)
-      if (!meetingId) throw fail('invalid-argument', '找不到這個聚會。')
+      if (!meetingId) throw fail('invalid-argument', '找不到這個會議。')
       await leaveMeeting(studentId, meetingId)
       return { ok: true }
     },
