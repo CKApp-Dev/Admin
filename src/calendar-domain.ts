@@ -2,6 +2,11 @@
 // The app shows the published term (at most one; publishing a term returns the
 // others to drafts), so a new term needs no app release.
 
+import { isDateKey, isTermId, parseTermId, termIdFromText, termLabel } from './terms.ts';
+
+// Re-exported: these began here, before the 課表 page shared them.
+export { currentTermId, dateKey, daysInMonth, isDateKey, isTermId, nextTermId, termIdFromText, termLabel } from './terms.ts';
+
 export type CalendarStatus = 'draft' | 'published';
 
 /** One entry, in the shape the app reads (CK APP src/features/todo/school-calendar.ts). */
@@ -42,52 +47,16 @@ export const MAX_TITLE = 200;
 export const MAX_DEPARTMENT = 20;
 export const MAX_SOURCE = 200;
 
-const TERM_ID = /^(\d{3})-([12])$/;
-
-/** 115-1 is 115學年度第1學期. */
-export function isTermId(value: string): boolean {
-  return TERM_ID.test(value);
-}
-
-export function termLabel(termId: string): string {
-  const match = TERM_ID.exec(termId);
-  return match ? `${match[1]}學年度第${match[2]}學期` : termId;
-}
-
-/** Finds 115學年度…第1學期 in free text (a PDF title, a Data repo file's term). */
-export function termIdFromText(text: string): string | null {
-  const match = /(\d{3})\s*學年度.{0,12}?第\s*([12一二])\s*學期/.exec(text.replace(/\s+/g, ''));
-  if (!match) return null;
-  const semester = match[2] === '一' ? '1' : match[2] === '二' ? '2' : match[2];
-  return `${match[1]}-${semester}`;
-}
-
-/** The term after `termId`: 115-1 → 115-2 → 116-1. */
-export function nextTermId(termId: string): string {
-  const match = TERM_ID.exec(termId);
-  if (!match) return termId;
-  return match[2] === '1' ? `${match[1]}-2` : `${Number(match[1]) + 1}-1`;
-}
-
-/** The term in session on `date`: 第1學期 from August, 第2學期 from February. */
-export function currentTermId(date = new Date()): string {
-  const year = date.getFullYear();
-  const month = date.getMonth() + 1;
-  if (month >= 8) return `${year - 1911}-1`;
-  if (month === 1) return `${year - 1912}-1`;
-  return `${year - 1912}-2`;
-}
-
 /**
  * The calendar year of a month within the term. 第1學期 (with the summer before
  * it) runs July to January, so July onwards falls in the first year; 第2學期
  * runs February to August, all in the second.
  */
 export function yearForMonth(termId: string, month: number): number {
-  const match = TERM_ID.exec(termId);
-  if (!match) throw new Error(`not a term id: ${termId}`);
-  const first = Number(match[1]) + 1911;
-  return match[2] === '1' && month >= 7 ? first : first + 1;
+  const term = parseTermId(termId);
+  if (!term) throw new Error(`not a term id: ${termId}`);
+  const first = term.year + 1911;
+  return term.semester === 1 && month >= 7 ? first : first + 1;
 }
 
 /**
@@ -96,34 +65,12 @@ export function yearForMonth(termId: string, month: number): number {
  * application period to 3/10), and a typed year is off by a whole year.
  */
 export function termRange(termId: string): { start: string; end: string } | null {
-  const match = TERM_ID.exec(termId);
-  if (!match) return null;
-  const first = Number(match[1]) + 1911;
-  return match[2] === '1'
+  const term = parseTermId(termId);
+  if (!term) return null;
+  const first = term.year + 1911;
+  return term.semester === 1
     ? { start: `${first}-06-01`, end: `${first + 1}-04-30` }
     : { start: `${first}-12-01`, end: `${first + 1}-09-30` };
-}
-
-function isLeap(year: number): boolean {
-  return (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
-}
-
-export function daysInMonth(year: number, month: number): number {
-  return [31, isLeap(year) ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1] ?? 0;
-}
-
-export function isDateKey(value: unknown): value is string {
-  if (typeof value !== 'string') return false;
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
-  if (!match) return false;
-  const month = Number(match[2]);
-  const day = Number(match[3]);
-  return month >= 1 && month <= 12 && day >= 1 && day <= daysInMonth(Number(match[1]), month);
-}
-
-export function dateKey(year: number, month: number, day: number): string | null {
-  if (month < 1 || month > 12 || day < 1 || day > daysInMonth(year, month)) return null;
-  return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 }
 
 // Staff-facing entries. A student has no use for 學生代辦費收取審議會議.

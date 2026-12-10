@@ -361,3 +361,58 @@ test('admins edit, publish and unpublish terms but cannot rewrite creation metad
   await assertFails(deleteDoc(doc(userDb(), 'schoolCalendars/115-1')));
   await assertSucceeds(deleteDoc(doc(adminDb(), 'schoolCalendars/115-1')));
 });
+
+const bell = ['08:10-09:00', '09:10-10:00', '10:10-11:00', '11:10-12:00', '13:00-13:50', '14:00-14:50', '15:10-16:00', '16:10-17:00'].map((time, index) => ({ period: index + 1, time }));
+const day = (cell = '國文') => [cell, '', '', '', '', '', '', ''];
+const classSchedule = (status = 'draft', overrides = {}) => ({ term: '115學年度第1學期', status, source: 'gaoyi_schedules.json',
+  semesterStart: '2026-08-31', semesterEnd: '2027-01-20', periods: bell,
+  classes: [{ id: '101', schedule: { monday: day(), tuesday: day({ odd: '化學', even: '物理' }), wednesday: day(), thursday: day(), friday: day() } }],
+  createdAt: serverTimestamp(), updatedAt: serverTimestamp(), createdBy: 'admin', updatedBy: 'admin', ...overrides });
+async function seedSchedule(id, status) {
+  await env.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), 'classSchedules', id), { ...classSchedule(status), createdAt: Timestamp.now(), updatedAt: Timestamp.now(), createdBy: 'owner', updatedBy: 'owner' });
+  });
+}
+
+test('the app reads only the published class schedule; admins read drafts too', async () => {
+  await seedSchedule('115-1', 'published'); await seedSchedule('115-2', 'draft');
+  for (const db of [publicDb(), userDb()]) {
+    await assertSucceeds(getDocs(query(collection(db, 'classSchedules'), where('status', '==', 'published'), limit(5))));
+    await assertSucceeds(getDoc(doc(db, 'classSchedules/115-1')));
+    await assertFails(getDoc(doc(db, 'classSchedules/115-2')));
+    await assertFails(getDocs(collection(db, 'classSchedules')));
+  }
+  await assertSucceeds(getDocs(collection(adminDb(), 'classSchedules')));
+  await assertSucceeds(getDoc(doc(adminDb(), 'classSchedules/115-2')));
+});
+
+test('admins create term class schedules with exact fields and their own metadata', async () => {
+  await assertSucceeds(setDoc(doc(adminDb(), 'classSchedules/115-2'), classSchedule()));
+  await assertSucceeds(setDoc(doc(adminDb(), 'classSchedules/116-1'), classSchedule('published')));
+  await assertFails(setDoc(doc(userDb(), 'classSchedules/116-2'), classSchedule()));
+  await assertFails(setDoc(doc(publicDb(), 'classSchedules/116-2'), classSchedule()));
+  for (const id of ['115-3', 'current', '1151']) await assertFails(setDoc(doc(adminDb(), 'classSchedules', id), classSchedule()));
+  const bad = [
+    { status: 'archived' }, { classes: [] }, { classes: 'not a list' }, { periods: bell.slice(1) }, { periods: 'not a list' },
+    { semesterStart: '2026/08/31' }, { semesterEnd: '2026-08-30' }, { semesterStart: null }, { source: 'x'.repeat(201) },
+    { unexpected: true }, { createdBy: 'someone-else' }, { updatedBy: 'someone-else' }, { createdAt: Timestamp.fromMillis(1) }, { term: 'x'.repeat(41) },
+  ];
+  for (const overrides of bad) await assertFails(setDoc(doc(adminDb(), 'classSchedules/116-2'), classSchedule('draft', overrides)));
+  const { semesterEnd, ...withoutEnd } = classSchedule();
+  await assertFails(setDoc(doc(adminDb(), 'classSchedules/116-2'), withoutEnd));
+});
+
+test('admins edit, publish and unpublish class schedules but cannot rewrite creation metadata or delete a published term', async () => {
+  await seedSchedule('115-1', 'published'); await seedSchedule('115-2', 'draft');
+  const classes = [{ id: '201', schedule: { monday: day('數學'), tuesday: day(), wednesday: day(), thursday: day(), friday: day() } }];
+  await assertSucceeds(updateDoc(doc(adminDb(), 'classSchedules/115-2'), { status: 'published', classes, updatedAt: serverTimestamp(), updatedBy: 'admin' }));
+  await assertSucceeds(updateDoc(doc(adminDb(), 'classSchedules/115-1'), { status: 'draft', updatedAt: serverTimestamp(), updatedBy: 'admin' }));
+  await assertFails(updateDoc(doc(adminDb(), 'classSchedules/115-2'), { createdBy: 'admin', updatedAt: serverTimestamp(), updatedBy: 'admin' }));
+  await assertFails(updateDoc(doc(adminDb(), 'classSchedules/115-2'), { classes, updatedAt: serverTimestamp(), updatedBy: 'owner' }));
+  await assertFails(updateDoc(doc(adminDb(), 'classSchedules/115-2'), { classes, updatedAt: Timestamp.fromMillis(1), updatedBy: 'admin' }));
+  await assertFails(updateDoc(doc(adminDb(), 'classSchedules/115-2'), { semesterEnd: '2020-01-01', updatedAt: serverTimestamp(), updatedBy: 'admin' }));
+  await assertFails(updateDoc(doc(userDb(), 'classSchedules/115-2'), { classes, updatedAt: serverTimestamp(), updatedBy: 'device-user' }));
+  await assertFails(deleteDoc(doc(adminDb(), 'classSchedules/115-2')));
+  await assertFails(deleteDoc(doc(userDb(), 'classSchedules/115-1')));
+  await assertSucceeds(deleteDoc(doc(adminDb(), 'classSchedules/115-1')));
+});

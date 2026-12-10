@@ -138,3 +138,38 @@ Terms are stored at `schoolCalendars/{termId}`, where `termId` is `學年度-學
 ```
 
 Anyone can read a published term, because the app reads it without signing in; drafts are visible only to administrators. Firestore Rules check the document's fields but cannot inspect each event, so the website validates entries before saving and the app skips malformed ones. Deploy the updated rules with `firebase deploy --only firestore:rules` from `firebase/`. The order of deployments does not matter: while the rules are not deployed or no term is published, the app reads the Data repository file.
+
+## Class Schedules (課表)
+
+The **課表** page publishes every class's timetable and the bell schedule, which the app's 課表, 今天 and widget screens read. A new term then needs no app release and no edit to the Data repository. Every administrator role can use it.
+
+- **Import JSON (匯入課表 JSON)** accepts the Data repository's per-grade files (`schedules/gaoyi_schedules.json`, `gaoer_…`, `gaosan_…`). Several files can be chosen at once and are merged, as can this page's own **Export JSON**, which writes the same format with every class in one file. The term comes from `academic_year` (115學年度第1學期 → `115-1`), and the dates and bell schedule come from `semester_start`, `semester_end` and `periods`. Imported classes replace every class of the grades they cover, so a new 高二 file leaves 高一 and 高三 alone. Malformed classes are skipped and reported.
+- Each class opens as an 8-period × 5-day grid, chosen by grade tab and class chip. A slot that alternates weeks is typed the way the school prints it, `化學(單)/物理(雙)`, and stored as `{ odd, even }`. A range copied from Excel or Google Sheets, with periods down the rows and 星期一 to 星期五 across, pastes from the selected slot; a copied 星期 header row and 節次/time columns are dropped. Enter and the up and down arrows move between periods.
+- **上課時間** edits the eight periods' start and end times. **開學日** sets week 1, a 單週, for the app's 單雙週; **學期結束日** records the end of the term.
+- Nothing reaches the app until it is saved. **Publish (發布到 App)**, **Unpublish (取消發布)**, deleting drafts and the `updatedAt` conflict check work as on the 行事曆 page. Only one term is published at a time.
+- The app copies a class's timetable into the student's own editable 課表 when the student picks a class. Publishing therefore reaches students who have not set up a 課表 yet straight away, and it changes the bell schedule and 單雙週 for everyone. Students who already have a 課表 switch to the new one with **重新匯入課表** in the app's 課表 menu, which also clears their own edits. **建立通知公告草稿** drafts an announcement telling them so.
+- Until any term is published here, the app keeps reading the Data repository files, and app versions released before this page always do.
+
+Terms are stored at `classSchedules/{termId}`:
+
+```ts
+{
+  term: string,           // '115學年度第1學期'
+  status: 'draft' | 'published',
+  semesterStart: string,  // 'YYYY-MM-DD'; its week is week 1 (單週)
+  semesterEnd: string,    // 'YYYY-MM-DD', not before semesterStart
+  periods: { period: number, time: string }[],  // exactly 8, time '08:10-09:00'
+  classes: {
+    id: string,           // '101' is 高一1班
+    schedule: Record<'monday' | 'tuesday' | 'wednesday' | 'thursday' | 'friday',
+      (string | { odd: string, even: string })[]>  // 8 slots, '' when empty
+  }[],                    // 1 to 300 classes
+  source: string,         // imported file names, or ''
+  createdAt: Timestamp,
+  updatedAt: Timestamp,
+  createdBy: string,      // Firebase Auth UID
+  updatedBy: string
+}
+```
+
+The read rules match `schoolCalendars`: anyone can read a published term, and only administrators can read drafts. Firestore Rules check the dates, the eight periods and the class count, but cannot inspect each class, so the website validates classes before saving and the app skips malformed ones. All 81 classes of 115學年度第1學期 come to about 30 KB, well under Firestore's 1 MiB document limit. Deploy the rules as for the 行事曆; the order of deployments does not matter.

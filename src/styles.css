@@ -789,3 +789,354 @@ img.brand-mark{object-fit:contain;background:#fff;border:1px solid var(--line)}i
     min-height: 44px;
   }
 }
+
+/* Class schedules: term dates, bell schedule, grade tabs and the weekly grid. */
+.schedule-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 0 14px;
+}
+
+.bell-schedule {
+  margin: 4px 0 16px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: #fbfcfe;
+}
+
+.bell-schedule.invalid {
+  border-color: #e3b9b9;
+}
+
+.bell-schedule summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  color: #40516f;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.bell-range {
+  margin-left: auto;
+  color: #8c9ab1;
+  font-size: 10px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Morning periods on the left, afternoon on the right. */
+.bell-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: repeat(4, auto);
+  grid-auto-flow: column;
+  gap: 6px 28px;
+  padding: 4px 0 8px;
+}
+
+.bell-row {
+  display: grid;
+  grid-template-columns: 52px 1fr auto 1fr;
+  align-items: center;
+  gap: 6px;
+  color: #6c7e99;
+  font-size: 11px;
+}
+
+.bell-row input {
+  min-width: 0;
+  min-height: 34px;
+  padding: 6px 8px;
+  border: 1px solid #dde4ee;
+  border-radius: 6px;
+  background: #fff;
+  color: #293c5a;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.bell-schedule > .field-error {
+  margin: 0 0 4px;
+}
+
+.bell-schedule > .text-button {
+  margin: 0 0 6px -8px;
+}
+
+.grade-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 8px;
+  background: #eef2f8;
+}
+
+.grade-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 33px;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #6c7e99;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.grade-tab span {
+  color: #a3aec0;
+  font-size: 10px;
+  font-weight: 500;
+}
+
+.grade-tab.active {
+  background: #fff;
+  color: var(--navy);
+  box-shadow: 0 1px 3px #14264314;
+}
+
+.class-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-bottom: 14px;
+}
+
+.class-chip {
+  min-width: 48px;
+  min-height: 32px;
+  padding: 5px 9px;
+  border: 1px solid #dde4ee;
+  border-radius: 6px;
+  background: #fff;
+  color: #40516f;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.class-chip:hover:not(.active) {
+  border-color: #c0cee3;
+  background: #f3f6fb;
+}
+
+.class-chip.empty {
+  border-style: dashed;
+  color: #a3aec0;
+}
+
+.class-chip.active {
+  border-color: var(--navy);
+  background: var(--navy);
+  color: #fff;
+}
+
+.class-chip.invalid {
+  border-color: #c98282;
+  color: #a84444;
+}
+
+.class-chip.invalid.active {
+  background: #a84444;
+  color: #fff;
+}
+
+.class-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-bottom: 10px;
+}
+
+.class-heading h3 {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  color: var(--ink);
+  font-size: 15px;
+}
+
+.class-heading h3 span {
+  color: #9aa6b9;
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.class-heading .button {
+  min-height: 34px;
+  margin-left: auto;
+  padding: 6px 11px;
+  gap: 6px;
+  font-size: 11px;
+}
+
+.grid-note {
+  color: #3f7a5b;
+  font-size: 11px;
+}
+
+.class-problem {
+  margin: -4px 0 10px;
+}
+
+.timetable-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+
+.timetable {
+  width: 100%;
+  min-width: 640px;
+  border-collapse: separate;
+  border-spacing: 0;
+  table-layout: fixed;
+  font-size: 12px;
+}
+
+.timetable thead th {
+  padding: 9px 8px;
+  border-bottom: 1px solid var(--line);
+  background: #f7f9fc;
+  color: #7d8aa0;
+  font-size: 10px;
+  font-weight: 600;
+  text-align: left;
+}
+
+.timetable thead th:first-child {
+  width: 92px;
+}
+
+.timetable tbody th {
+  padding: 6px 10px;
+  border-right: 1px solid #f0f2f6;
+  background: #fbfcfe;
+  color: #40516f;
+  font-size: 11px;
+  font-weight: 600;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.timetable tbody th span {
+  display: block;
+  color: #9aa6b9;
+  font-size: 9px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.timetable td {
+  padding: 4px;
+  border-bottom: 1px solid #f0f2f6;
+  vertical-align: top;
+}
+
+.timetable td + td {
+  border-left: 1px solid #f0f2f6;
+}
+
+.timetable tbody tr:last-child td,
+.timetable tbody tr:last-child th {
+  border-bottom: 0;
+}
+
+/* The lunch break, between the fourth and fifth periods. */
+.timetable tbody tr:nth-child(5) td,
+.timetable tbody tr:nth-child(5) th {
+  border-top: 1px solid var(--line);
+}
+
+.timetable input {
+  width: 100%;
+  min-width: 0;
+  min-height: 36px;
+  padding: 7px 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: #293c5a;
+  font-size: 12px;
+}
+
+.timetable input:hover {
+  border-color: #e6ebf3;
+}
+
+.timetable input:focus {
+  outline: 3px solid #e2ebff;
+  border-color: #809fd6;
+  background: #fff;
+}
+
+.timetable td.rotating input {
+  background: #f4f7fd;
+}
+
+.rotation {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 4px;
+  padding: 2px 8px 3px;
+  color: #6c7e99;
+  font-size: 10px;
+}
+
+.rotation b {
+  padding: 0 4px;
+  border-radius: 4px;
+  background: #e5ecf8;
+  color: var(--navy);
+  font-size: 9px;
+  font-weight: 600;
+}
+
+.timetable-empty {
+  padding: 36px 20px;
+  border: 1px dashed #dce3ee;
+  border-radius: 9px;
+  color: #8c9ab1;
+  font-size: 12px;
+  line-height: 1.9;
+  text-align: center;
+}
+
+.timetable-empty p:first-child {
+  color: #40516f;
+  font-weight: 600;
+}
+
+@media (max-width: 700px) {
+  .bell-grid {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+    grid-auto-flow: row;
+  }
+
+  .bell-range {
+    display: none;
+  }
+}
+
+@media (pointer: coarse) {
+  .timetable input,
+  .bell-row input {
+    min-height: 44px;
+    font-size: 16px;
+  }
+
+  .grade-tab,
+  .class-chip {
+    min-height: 44px;
+  }
+}

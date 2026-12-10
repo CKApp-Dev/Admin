@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 
-export type IconName = 'bell' | 'plus' | 'clock' | 'check' | 'arrow' | 'logout' | 'file' | 'archive' | 'shield' | 'refresh' | 'calendar' | 'upload' | 'download' | 'trash' | 'search';
+export type IconName = 'bell' | 'plus' | 'clock' | 'check' | 'arrow' | 'logout' | 'file' | 'archive' | 'shield' | 'refresh' | 'calendar' | 'upload' | 'download' | 'trash' | 'search' | 'table';
 
 export function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
   const paths: Record<typeof name, ReactNode> = {
@@ -19,6 +19,7 @@ export function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
     download: <><path d="M12 4v11m-4.5-4.5L12 15l4.5-4.5" /><path d="M4 15v4.5h16V15" /></>,
     trash: <><path d="M4 7h16M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13M10 11v5M14 11v5" /></>,
     search: <><circle cx="11" cy="11" r="6.5" /><path d="m16 16 4.5 4.5" /></>,
+    table: <><rect x="3.5" y="4.5" width="17" height="15" rx="2" /><path d="M3.5 9.5h17M3.5 14.5h17M9 4.5v15M14.75 9.5v10" /></>,
   };
   return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>;
 }
