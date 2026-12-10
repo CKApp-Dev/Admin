@@ -1,7 +1,8 @@
 # 建中卷王 functions
 
 The server side of CK APP's 建中卷王 (校園 → 建中卷王): a YPT-style study timer
-with study groups and a school ranking, for 建中 students only.
+with study groups and a school ranking, for 建中 students only; and of
+約開會, which finds a time for a group of them to meet.
 
 ## How a student proves they are a 建中 student
 
@@ -27,7 +28,14 @@ a fourth signs out the oldest.
 | `studyProfiles/{學號}`: nickname, grade, class, status, today's total | verified students | functions (nickname, class); the student (status and total, limited by the rules) |
 | `studyProfiles/{學號}/days/{YYYY-MM-DD}`: seconds per subject | the student | the student |
 | `studyGroups/{id}`: name, owner, members (≤ 30), invite code | its members | these functions |
-| `studentCodes`, `studentCodeDevices`, `studyGroupCodes` | nobody | these functions |
+| `meetings/{id}` (約開會): name, place, note, 1–7 candidate days, hours, chosen time, owner, members (≤ 30), invite code | its members | these functions (`meetingCreate`, `meetingJoin`, `meetingUpdate`, `meetingLeave`) |
+| `meetings/{id}/availability/{學號}`: per candidate day, 24 `0`/`1` hours | the meeting's members | that member (shape checked by the rules) |
+| `studentCodes`, `studentCodeDevices`, `studyGroupCodes`, `meetingCodes` | nobody | these functions |
+
+約開會 (校園 → 約開會) uses the same verified account: a student creates a
+meeting or joins one with its 6-character invite code (at most 10 meetings
+each), marks the hours they are free, and any member can set the place and
+choose the time. The last member to leave deletes the meeting.
 
 Other students see only nickname, grade, class and study time. The rules stop
 the public daily total from growing faster than real time since the last

@@ -104,3 +104,81 @@ export function cleanProfile(data) {
   }
   return Object.values(profile).every(Boolean) ? profile : null
 }
+
+// 約開會 ---------------------------------------------------------------------
+
+/** Candidate days a meeting can ask about: one week's worth, so the grid fits a phone. */
+export const MAX_MEETING_DATES = 7
+const DAY_MS = 24 * 60 * 60 * 1000
+
+/** A meeting's name: 1–30 characters. */
+export function cleanMeetingTitle(value) {
+  return cleanText(value, 30)
+}
+
+/**
+ * Where to meet, or a note: up to `max` characters, '' allowed; a note keeps
+ * its line breaks (at most one blank line in a row). Null when too long or not text.
+ */
+function cleanOptionalText(value, max, multiline) {
+  if (value === '' || value === undefined) return ''
+  if (typeof value !== 'string') return null
+  const lines = value.split(/\r?\n/).map((line) => line.replace(INVISIBLE, '').replace(/\s+/g, ' ').trim())
+  const text = multiline ? lines.join('\n').replace(/\n{3,}/g, '\n\n').trim() : lines.filter(Boolean).join(' ')
+  return [...text].length <= max ? text : null
+}
+
+export function cleanMeetingPlace(value) {
+  return cleanOptionalText(value, 60, false)
+}
+
+export function cleanMeetingNote(value) {
+  return cleanOptionalText(value, 200, true)
+}
+
+/** "YYYY-MM-DD" naming a real day, else ''. */
+export function cleanDay(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return ''
+  const time = Date.parse(`${value}T00:00:00Z`)
+  return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === value ? value : ''
+}
+
+/** Taiwan's calendar day of `time`. */
+export function taipeiDay(time) {
+  return new Date(time + 8 * 60 * 60 * 1000).toISOString().slice(0, 10)
+}
+
+/**
+ * 1–7 distinct days, sorted, none more than 60 days back or a year ahead of
+ * `now` (Taiwan time); null for anything else.
+ */
+export function cleanMeetingDates(value, now) {
+  if (!Array.isArray(value) || value.length === 0 || value.length > MAX_MEETING_DATES) return null
+  const days = value.map(cleanDay)
+  if (days.some((day) => !day)) return null
+  const sorted = [...new Set(days)].sort()
+  if (sorted.length !== days.length) return null
+  const earliest = taipeiDay(now - 60 * DAY_MS)
+  const latest = taipeiDay(now + 365 * DAY_MS)
+  return sorted[0] >= earliest && sorted[sorted.length - 1] <= latest ? sorted : null
+}
+
+/** The hours the grid shows: from `start` (0–23) up to `end` (start+1–24); null otherwise. */
+export function cleanMeetingHours(start, end) {
+  return Number.isInteger(start) && Number.isInteger(end) && start >= 0 && end <= 24 && start < end
+    ? { startHour: start, endHour: end }
+    : null
+}
+
+/**
+ * The chosen time: { date, start, end } on one of `dates`, within the grid's
+ * hours. `null` (no decision yet) stays null; anything malformed is undefined.
+ */
+export function cleanMeetingDecision(value, { dates, startHour, endHour }) {
+  if (value === null) return null
+  if (!value || typeof value !== 'object') return undefined
+  const { date, start, end } = value
+  if (!dates.includes(date)) return undefined
+  if (!Number.isInteger(start) || !Number.isInteger(end) || start < startHour || end > endHour || start >= end) return undefined
+  return { date, start, end }
+}

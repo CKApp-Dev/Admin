@@ -179,7 +179,7 @@ service cloud.firestore {
       allow delete: if ownsDevice();
       allow list: if false;
     }
-    // 建中卷王 (CK APP). A device's anonymous account gets the `studentId`
+    // 建中卷王 and 約開會 (CK APP). A device's anonymous account gets the `studentId`
     // claim from firebase/students once the student types the code mailed to
     // ck{學號}@gl.ck.tp.edu.tw. Only those functions write students/*, the
     // server fields of studyProfiles/* and studyGroups/*; studentCodes/*,
@@ -238,6 +238,31 @@ service cloud.firestore {
       // Queries must filter memberIds array-contains the student's own id.
       allow get, list: if isStudent() && studentId() in resource.data.memberIds;
       allow write: if false;
+    }
+    // 約開會. Only firebase/students writes meetings/* (and meetingCodes/*,
+    // which falls to the default deny). Each member writes their own
+    // availability: per candidate day ("YYYY-MM-DD"), 24 characters, one per
+    // hour from 00:00, '1' free and '0' not. Rules cannot loop over the map,
+    // so the app checks each day it reads.
+    match /meetings/{meetingId} {
+      // Queries must filter memberIds array-contains the student's own id.
+      allow get, list: if isStudent() && studentId() in resource.data.memberIds;
+      allow write: if false;
+      match /availability/{id} {
+        function isMember() {
+          return isStudent()
+            && studentId() in get(/databases/$(database)/documents/meetings/$(meetingId)).data.memberIds;
+        }
+        function validAvailability(data) {
+          return data.keys().hasAll(['slots', 'updatedAt'])
+            && data.keys().hasOnly(['slots', 'updatedAt'])
+            && data.slots is map && data.slots.size() <= 7
+            && data.updatedAt == request.time;
+        }
+        allow get, list: if isMember();
+        allow create, update: if isStudentNamed(id) && isMember() && validAvailability(request.resource.data);
+        allow delete: if isStudentNamed(id) && isMember();
+      }
     }
     // Jobs, batches, token deduplication and receipts belong only to the Admin SDK.
     match /{document=**} { allow read, write: if false; }

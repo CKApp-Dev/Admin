@@ -12,16 +12,25 @@
 //   studyProfiles/{id}/days/{d}   private: one day's seconds per subject (written by the app)
 //   studyGroups/{groupId}         name, owner, members (≤ 30), invite code
 //   studyGroupCodes/{code}        invite code → group
+//   meetings/{id}                 約開會: name, place, note, candidate days and hours, the chosen time, members (≤ 30), invite code
+//   meetings/{id}/availability/{studentId}  when a member can meet (written by the app, firestore.rules checks it)
+//   meetingCodes/{code}           invite code → meeting
 import { HttpsError } from 'firebase-functions/v2/https'
 
 import { CODE_TTL_MS, MAX_ATTEMPTS, REQUESTS_PER_DEVICE_PER_HOUR, codeMatches, hashCode, newCode, newInviteCode, newSalt, nextSendTimes, secondsUntilSend } from './codes.js'
-import { cleanCode, cleanGroupId, cleanGroupName, cleanInviteCode, cleanProfile, cleanStudentId, studentEmail } from './validate.js'
+import {
+  cleanCode, cleanGroupId, cleanGroupName, cleanInviteCode, cleanMeetingDates, cleanMeetingDecision, cleanMeetingHours,
+  cleanMeetingNote, cleanMeetingPlace, cleanMeetingTitle, cleanProfile, cleanStudentId, studentEmail,
+} from './validate.js'
 
 /** Devices one student can be signed in on at once; the oldest is signed out. */
 export const MAX_DEVICES = 3
 export const MAX_GROUPS_PER_STUDENT = 5
 /** Firestore `in` queries take 30 values: the app reads a group's members in one. */
 export const MAX_GROUP_MEMBERS = 30
+export const MAX_MEETINGS_PER_STUDENT = 10
+/** The app reads a meeting's members' nicknames with one `in` query too. */
+export const MAX_MEETING_MEMBERS = 30
 
 function fail(code, message, details) {
   return new HttpsError(code, message, details)
@@ -51,6 +60,59 @@ export function createHandlers({ db, auth, FieldValue, sendMail, now = Date.now 
   const devices = db.collection('studentCodeDevices')
   const groups = db.collection('studyGroups')
   const groupCodes = db.collection('studyGroupCodes')
+  const meetings = db.collection('meetings')
+  const meetingCodes = db.collection('meetingCodes')
+
+  /** A fresh invite code no group of `codes` uses yet, read inside `tx`. */
+  async function freeInviteCode(tx, codes) {
+    for (let tries = 0; tries < 8; tries += 1) {
+      const candidate = newInviteCode()
+      if (!(await tx.get(codes.doc(candidate))).exists) return candidate
+    }
+    throw fail('unavailable', '請再試一次。')
+  }
+
+  /** The meeting's schedule fields from `data`, each checked; `current` fills in what `data` leaves out. */
+  function meetingFields(data, current) {
+    const fields = {}
+    if (!current || data.title !== undefined) {
+      fields.title = cleanMeetingTitle(data.title)
+      if (!fields.title) throw fail('invalid-argument', '名稱需要 1 到 30 個字。')
+    }
+    if (!current || data.place !== undefined) {
+      fields.place = cleanMeetingPlace(data.place)
+      if (fields.place === null) throw fail('invalid-argument', '地點最多 60 個字。')
+    }
+    if (!current || data.note !== undefined) {
+      fields.note = cleanMeetingNote(data.note)
+      if (fields.note === null) throw fail('invalid-argument', '備註最多 200 個字。')
+    }
+    if (!current || data.dates !== undefined) {
+      fields.dates = cleanMeetingDates(data.dates, now())
+      if (!fields.dates) throw fail('invalid-argument', '請選 1 到 7 天，一年內的日期。')
+    }
+    if (!current || data.startHour !== undefined || data.endHour !== undefined) {
+      const hours = cleanMeetingHours(data.startHour ?? current?.startHour, data.endHour ?? current?.endHour)
+      if (!hours) throw fail('invalid-argument', '結束時間要晚於開始時間。')
+      Object.assign(fields, hours)
+    }
+    const grid = {
+      dates: fields.dates ?? current?.dates ?? [],
+      startHour: fields.startHour ?? current?.startHour ?? 0,
+      endHour: fields.endHour ?? current?.endHour ?? 24,
+    }
+    if (data.decision !== undefined) {
+      const decision = cleanMeetingDecision(data.decision, grid)
+      if (decision === undefined) throw fail('invalid-argument', '選的時間不在候選的日期或時段裡。')
+      fields.decision = decision
+    } else if (!current) {
+      fields.decision = null
+    } else if (current.decision && cleanMeetingDecision(current.decision, grid) === undefined) {
+      // The days or hours moved away from the chosen time: it is no longer decided.
+      fields.decision = null
+    }
+    return fields
+  }
 
   async function setStudentClaim(uid, studentId) {
     const user = await auth.getUser(uid)
@@ -167,6 +229,7 @@ export function createHandlers({ db, auth, FieldValue, sendMail, now = Date.now 
           ...details,
           uids,
           groupIds: student.data()?.groupIds ?? [],
+          meetingIds: student.data()?.meetingIds ?? [],
           verifiedAt: FieldValue.serverTimestamp(),
           updatedAt: FieldValue.serverTimestamp(),
         })
@@ -232,6 +295,7 @@ export function createHandlers({ db, auth, FieldValue, sendMail, now = Date.now 
     async deleteAccount(request) {
       const { studentId, student } = await requireStudent(request)
       for (const groupId of student.groupIds ?? []) await leaveGroup(studentId, groupId)
+      for (const meetingId of student.meetingIds ?? []) await leaveMeeting(studentId, meetingId)
       await db.recursiveDelete(profiles.doc(studentId))
       await students.doc(studentId).delete()
       await codes.doc(studentId).delete()
@@ -249,12 +313,7 @@ export function createHandlers({ db, auth, FieldValue, sendMail, now = Date.now 
         if ((student.data()?.groupIds ?? []).length >= MAX_GROUPS_PER_STUDENT) {
           throw fail('resource-exhausted', `最多只能加入 ${MAX_GROUPS_PER_STUDENT} 個群組。`)
         }
-        let code = ''
-        for (let tries = 0; tries < 8 && !code; tries += 1) {
-          const candidate = newInviteCode()
-          if (!(await tx.get(groupCodes.doc(candidate))).exists) code = candidate
-        }
-        if (!code) throw fail('unavailable', '請再試一次。')
+        const code = await freeInviteCode(tx, groupCodes)
         tx.set(group, {
           name, ownerId: studentId, memberIds: [studentId], inviteCode: code,
           createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(),
@@ -296,6 +355,101 @@ export function createHandlers({ db, auth, FieldValue, sendMail, now = Date.now 
       await leaveGroup(studentId, groupId)
       return { ok: true }
     },
+
+    /** 約開會: a meeting with its candidate days and hours; the creator is its first member. */
+    async createMeeting(request) {
+      const { studentId } = await requireStudent(request)
+      const fields = meetingFields(request.data ?? {}, null)
+      const meeting = meetings.doc()
+      const inviteCode = await db.runTransaction(async (tx) => {
+        const student = await tx.get(students.doc(studentId))
+        if ((student.data()?.meetingIds ?? []).length >= MAX_MEETINGS_PER_STUDENT) {
+          throw fail('resource-exhausted', `最多只能加入 ${MAX_MEETINGS_PER_STUDENT} 個聚會，請先離開已經結束的。`)
+        }
+        const code = await freeInviteCode(tx, meetingCodes)
+        tx.set(meeting, {
+          ...fields, ownerId: studentId, memberIds: [studentId], inviteCode: code,
+          createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(),
+        })
+        tx.set(meetingCodes.doc(code), { meetingId: meeting.id })
+        tx.update(student.ref, { meetingIds: FieldValue.arrayUnion(meeting.id) })
+        return code
+      })
+      return { meetingId: meeting.id, inviteCode }
+    },
+
+    async joinMeeting(request) {
+      const { studentId } = await requireStudent(request)
+      const inviteCode = cleanInviteCode(request.data?.inviteCode)
+      if (!inviteCode) throw fail('invalid-argument', '邀請碼是 6 個英文字母或數字。')
+      const meetingId = await db.runTransaction(async (tx) => {
+        const link = await tx.get(meetingCodes.doc(inviteCode))
+        const id = cleanGroupId(link.data()?.meetingId)
+        if (!id) throw fail('not-found', '找不到這個邀請碼的聚會。')
+        const [meeting, student] = await Promise.all([tx.get(meetings.doc(id)), tx.get(students.doc(studentId))])
+        if (!meeting.exists) throw fail('not-found', '找不到這個邀請碼的聚會。')
+        const members = meeting.data().memberIds ?? []
+        if (members.includes(studentId)) return id
+        if (members.length >= MAX_MEETING_MEMBERS) throw fail('resource-exhausted', `這個聚會已滿 ${MAX_MEETING_MEMBERS} 人。`)
+        if ((student.data()?.meetingIds ?? []).length >= MAX_MEETINGS_PER_STUDENT) {
+          throw fail('resource-exhausted', `最多只能加入 ${MAX_MEETINGS_PER_STUDENT} 個聚會，請先離開已經結束的。`)
+        }
+        tx.update(meeting.ref, { memberIds: FieldValue.arrayUnion(studentId), updatedAt: FieldValue.serverTimestamp() })
+        tx.update(student.ref, { meetingIds: FieldValue.arrayUnion(id) })
+        return id
+      })
+      return { meetingId }
+    },
+
+    /**
+     * Any member may change the name, place, note, days or hours, or choose
+     * (or clear, with `decision: null`) the time; fields left out stay.
+     */
+    async updateMeeting(request) {
+      const { studentId } = await requireStudent(request)
+      const meetingId = cleanGroupId(request.data?.meetingId)
+      if (!meetingId) throw fail('invalid-argument', '找不到這個聚會。')
+      await db.runTransaction(async (tx) => {
+        const meeting = await tx.get(meetings.doc(meetingId))
+        if (!meeting.exists || !(meeting.data().memberIds ?? []).includes(studentId)) throw fail('not-found', '找不到這個聚會。')
+        const fields = meetingFields(request.data, meeting.data())
+        tx.update(meeting.ref, { ...fields, updatedAt: FieldValue.serverTimestamp() })
+      })
+      return { ok: true }
+    },
+
+    async leaveMeeting(request) {
+      const { studentId } = await requireStudent(request)
+      const meetingId = cleanGroupId(request.data?.meetingId)
+      if (!meetingId) throw fail('invalid-argument', '找不到這個聚會。')
+      await leaveMeeting(studentId, meetingId)
+      return { ok: true }
+    },
+  }
+
+  /** Removes the student and their availability; the last one out deletes the meeting, and an owner leaving hands it on. */
+  async function leaveMeeting(studentId, meetingId) {
+    const emptied = await db.runTransaction(async (tx) => {
+      const meeting = await tx.get(meetings.doc(meetingId))
+      tx.update(students.doc(studentId), { meetingIds: FieldValue.arrayRemove(meetingId) })
+      if (!meeting.exists) return false
+      const data = meeting.data()
+      const members = (data.memberIds ?? []).filter((id) => id !== studentId)
+      tx.delete(meeting.ref.collection('availability').doc(studentId))
+      if (members.length === 0) {
+        tx.delete(meeting.ref)
+        if (data.inviteCode) tx.delete(meetingCodes.doc(data.inviteCode))
+        return true
+      }
+      tx.update(meeting.ref, {
+        memberIds: members,
+        ownerId: data.ownerId === studentId ? members[0] : data.ownerId,
+        updatedAt: FieldValue.serverTimestamp(),
+      })
+      return false
+    })
+    // Anything left under it, e.g. a write that raced the last member out.
+    if (emptied) await db.recursiveDelete(meetings.doc(meetingId))
   }
 
   /** Removes the student; the last one out deletes the group, and an owner leaving hands it on. */

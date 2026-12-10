@@ -24,3 +24,7 @@ export const studentDeleteAccount = onCall({ ...options, timeoutSeconds: 60 }, (
 export const studyCreateGroup = onCall(options, (request) => handlers.createGroup(request))
 export const studyJoinGroup = onCall(options, (request) => handlers.joinGroup(request))
 export const studyLeaveGroup = onCall(options, (request) => handlers.leaveGroup(request))
+export const meetingCreate = onCall(options, (request) => handlers.createMeeting(request))
+export const meetingJoin = onCall(options, (request) => handlers.joinMeeting(request))
+export const meetingUpdate = onCall(options, (request) => handlers.updateMeeting(request))
+export const meetingLeave = onCall(options, (request) => handlers.leaveMeeting(request))

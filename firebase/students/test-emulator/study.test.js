@@ -184,3 +184,84 @@ test('rules: day documents are the student’s own', async () => {
   await assertFails(setDoc(doc(student('1130524'), 'studyProfiles/1130524/days/today'), day))
   await assertFails(setDoc(doc(student('1130524'), 'studyProfiles/1130524/days/2026-12-09'), { ...day, total: 90000 }))
 })
+
+// 約開會 ---------------------------------------------------------------------
+
+const dayAfter = (days) => new Date(clock + 8 * 3_600_000 + days * 86_400_000).toISOString().slice(0, 10)
+const plan = () => ({ title: '專題討論', place: '圖書館', note: '', dates: [dayAfter(1), dayAfter(2)], startHour: 8, endHour: 22 })
+
+test('meetings: create, join by code, update, choose a time, leave', async () => {
+  await device('a'); await device('b')
+  await verify('a')
+  clock += 2 * 60 * 1000
+  await verify('b', { ...signUp, studentId: '1130525', nickname: '阿華', name: '李阿華' })
+  const a = (data) => call('a', data, { studentId: '1130524' })
+  const b = (data) => call('b', data, { studentId: '1130525' })
+
+  await assert.rejects(handlers.createMeeting(a({ ...plan(), title: '' })), /名稱/)
+  await assert.rejects(handlers.createMeeting(a({ ...plan(), endHour: 8 })), /結束時間/)
+  const created = await handlers.createMeeting(a(plan()))
+  await assert.rejects(handlers.updateMeeting(b({ meetingId: created.meetingId, place: '教室' })), /找不到/)
+  await handlers.joinMeeting(b({ inviteCode: created.inviteCode.toLowerCase() }))
+  let meeting = (await db.doc(`meetings/${created.meetingId}`).get()).data()
+  assert.deepEqual(meeting.memberIds, ['1130524', '1130525'])
+  assert.equal(meeting.decision, null)
+  assert.deepEqual((await db.doc('students/1130525').get()).data().meetingIds, [created.meetingId])
+
+  const decision = { date: dayAfter(2), start: 14, end: 16 }
+  await handlers.updateMeeting(b({ meetingId: created.meetingId, place: '212 教室', decision }))
+  meeting = (await db.doc(`meetings/${created.meetingId}`).get()).data()
+  assert.deepEqual([meeting.place, meeting.title, meeting.decision], ['212 教室', '專題討論', decision])
+  await assert.rejects(handlers.updateMeeting(a({ meetingId: created.meetingId, decision: { date: dayAfter(5), start: 9, end: 10 } })), /候選/)
+  // Dropping the chosen day undoes the choice.
+  await handlers.updateMeeting(a({ meetingId: created.meetingId, dates: [dayAfter(1)] }))
+  meeting = (await db.doc(`meetings/${created.meetingId}`).get()).data()
+  assert.equal(meeting.decision, null)
+
+  await db.doc(`meetings/${created.meetingId}/availability/1130524`).set({ slots: {}, updatedAt: FieldValue.serverTimestamp() })
+  await handlers.leaveMeeting(a({ meetingId: created.meetingId }))
+  meeting = (await db.doc(`meetings/${created.meetingId}`).get()).data()
+  assert.equal(meeting.ownerId, '1130525')
+  assert.equal((await db.doc(`meetings/${created.meetingId}/availability/1130524`).get()).exists, false)
+  await db.doc(`meetings/${created.meetingId}/availability/1130525`).set({ slots: {}, updatedAt: FieldValue.serverTimestamp() })
+  await handlers.leaveMeeting(b({ meetingId: created.meetingId }))
+  assert.equal((await db.doc(`meetings/${created.meetingId}`).get()).exists, false)
+  assert.equal((await db.doc(`meetingCodes/${created.inviteCode}`).get()).exists, false)
+  assert.equal((await db.collection(`meetings/${created.meetingId}/availability`).get()).size, 0)
+  await assert.rejects(handlers.joinMeeting(b({ inviteCode: created.inviteCode })), /找不到/)
+})
+
+test('meetings: re-verifying keeps them, deleting the account leaves them', async () => {
+  await device('a')
+  await verify('a')
+  const { meetingId } = await handlers.createMeeting(call('a', plan(), { studentId: '1130524' }))
+  clock += 2 * 60 * 1000
+  await verify('a')
+  assert.deepEqual((await db.doc('students/1130524').get()).data().meetingIds, [meetingId])
+  await handlers.deleteAccount(call('a', {}, { studentId: '1130524' }))
+  assert.equal((await db.doc(`meetings/${meetingId}`).get()).exists, false)
+})
+
+test('rules: only members see a meeting and each writes only their own availability', async () => {
+  await env.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), 'meetings', 'm1'), { title: 'm', memberIds: ['1130524', '1130525'] })
+    await setDoc(doc(context.firestore(), 'meetingCodes', 'ABCDEF'), { meetingId: 'm1' })
+  })
+  const slots = { slots: { '2026-12-11': '0'.repeat(8) + '1'.repeat(4) + '0'.repeat(12) }, updatedAt: serverTimestamp() }
+  await assertSucceeds(getDoc(doc(student('1130525'), 'meetings/m1')))
+  await assertSucceeds(getDocs(query(collection(student('1130524'), 'meetings'), where('memberIds', 'array-contains', '1130524'))))
+  await assertFails(getDoc(doc(student('1130526'), 'meetings/m1')))
+  await assertFails(getDocs(collection(student('1130526'), 'meetings')))
+  await assertFails(getDoc(doc(student('1130524'), 'meetingCodes/ABCDEF')))
+  await assertFails(updateDoc(doc(student('1130524'), 'meetings/m1'), { title: 'x' }))
+
+  await assertSucceeds(setDoc(doc(student('1130524'), 'meetings/m1/availability/1130524'), slots))
+  await assertSucceeds(getDocs(collection(student('1130525'), 'meetings/m1/availability')))
+  await assertFails(getDocs(collection(student('1130526'), 'meetings/m1/availability')))
+  await assertFails(setDoc(doc(student('1130525'), 'meetings/m1/availability/1130524'), slots))
+  await assertFails(setDoc(doc(student('1130526'), 'meetings/m1/availability/1130526'), slots))
+  await assertFails(setDoc(doc(anonymous(), 'meetings/m1/availability/1130524'), slots))
+  await assertFails(setDoc(doc(student('1130524'), 'meetings/m1/availability/1130524'), { ...slots, extra: 1 }))
+  await assertFails(setDoc(doc(student('1130524'), 'meetings/m1/availability/1130524'), { ...slots, updatedAt: Timestamp.fromMillis(0) }))
+  await assertFails(setDoc(doc(student('1130524'), 'meetings/missing/availability/1130524'), slots))
+})
