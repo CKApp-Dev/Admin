@@ -30,12 +30,21 @@ a fourth signs out the oldest.
 | `studyGroups/{id}`: name, owner, members (≤ 30), invite code | its members | these functions |
 | `meetings/{id}` (約開會): name, place, note, 1–7 candidate days, hours, chosen time, owner, members (≤ 30), invite code | its members | these functions (`meetingCreate`, `meetingJoin`, `meetingUpdate`, `meetingLeave`) |
 | `meetings/{id}/availability/{學號}`: per candidate day, 24 `0`/`1` hours | the meeting's members | that member (shape checked by the rules) |
-| `studentCodes`, `studentCodeDevices`, `studyGroupCodes`, `meetingCodes` | nobody | these functions |
+| `noteShares/{id}` (筆記): owner, nickname, title, subject, page and part counts, code, expiry | nobody (`noteShareOpen` returns it for its code) | these functions (`noteShareCreate`, `noteShareFinish`, `noteShareOpen`, `noteShareStop`) |
+| `noteShares/{id}/noteShareParts/{n}`: the copied note, cut into at most 24 parts of 800,000 characters | verified students who have the id, until it expires | the owner, until `noteShareFinish` |
+| `studentCodes`, `studentCodeDevices`, `studyGroupCodes`, `meetingCodes`, `noteShareCodes` | nobody | these functions |
 
 約開會 (校園 → 約開會) uses the same verified account: a student creates a
 meeting or joins one with its 6-character invite code (at most 10 meetings
 each), marks the hours they are free, and any member can set the place and
 choose the time. The last member to leave deletes the meeting.
+
+筆記 (校園 → 筆記) uses it to share notes: a student uploads a copy of a note
+and gets a 6-character code that works for 30 days, at most 10 notes at a
+time. Another verified student types the code and gets their own copy, so
+later edits are not passed on. Stopping a share, or deleting the account,
+deletes the copy; Firestore TTL (`expiresAt` in `firestore.indexes.json`)
+deletes expired ones. The students who open a code see the owner's nickname.
 
 Other students see only nickname, grade, class and study time. The rules stop
 the public daily total from growing faster than real time since the last

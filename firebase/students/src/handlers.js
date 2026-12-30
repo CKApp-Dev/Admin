@@ -15,12 +15,15 @@
 //   meetings/{id}                 約開會: name, place, note, candidate days and hours, the chosen time, members (≤ 30), invite code
 //   meetings/{id}/availability/{studentId}  when a member can meet (written by the app, firestore.rules checks it)
 //   meetingCodes/{code}           invite code → meeting
+//   noteShares/{id}               筆記: a shared copy of a note: owner, title, subject, page and part counts, code, expiry
+//   noteShares/{id}/noteShareParts/{n}  the copy itself, cut into parts (written by the app, firestore.rules checks it)
+//   noteShareCodes/{code}         share code → shared copy
 import { HttpsError } from 'firebase-functions/v2/https'
 
 import { CODE_TTL_MS, MAX_ATTEMPTS, REQUESTS_PER_DEVICE_PER_HOUR, codeMatches, hashCode, newCode, newInviteCode, newSalt, nextSendTimes, secondsUntilSend } from './codes.js'
 import {
   cleanCode, cleanGroupId, cleanGroupName, cleanInviteCode, cleanMeetingDates, cleanMeetingDecision, cleanMeetingHours,
-  cleanMeetingNote, cleanMeetingPlace, cleanMeetingTitle, cleanProfile, cleanStudentId, studentEmail,
+  cleanMeetingNote, cleanMeetingPlace, cleanMeetingTitle, cleanNoteShare, cleanProfile, cleanStudentId, studentEmail,
 } from './validate.js'
 
 /** Devices one student can be signed in on at once; the oldest is signed out. */
@@ -31,6 +34,11 @@ export const MAX_GROUP_MEMBERS = 30
 export const MAX_MEETINGS_PER_STUDENT = 10
 /** The app reads a meeting's members' nicknames with one `in` query too. */
 export const MAX_MEETING_MEMBERS = 30
+/** Notes one student can be sharing at once, and how long each share code works. */
+export const MAX_NOTE_SHARES = 10
+export const NOTE_SHARE_MS = 30 * 24 * 60 * 60 * 1000
+/** An upload that has not finished by then was given up. */
+const NOTE_UPLOAD_MS = 60 * 60 * 1000
 
 function fail(code, message, details) {
   return new HttpsError(code, message, details)
@@ -62,6 +70,8 @@ export function createHandlers({ db, auth, FieldValue, sendMail, now = Date.now 
   const groupCodes = db.collection('studyGroupCodes')
   const meetings = db.collection('meetings')
   const meetingCodes = db.collection('meetingCodes')
+  const noteShares = db.collection('noteShares')
+  const noteShareCodes = db.collection('noteShareCodes')
 
   /** A fresh invite code no group of `codes` uses yet, read inside `tx`. */
   async function freeInviteCode(tx, codes) {
@@ -296,6 +306,7 @@ export function createHandlers({ db, auth, FieldValue, sendMail, now = Date.now 
       const { studentId, student } = await requireStudent(request)
       for (const groupId of student.groupIds ?? []) await leaveGroup(studentId, groupId)
       for (const meetingId of student.meetingIds ?? []) await leaveMeeting(studentId, meetingId)
+      for (const share of (await noteShares.where('ownerId', '==', studentId).get()).docs) await removeNoteShare(share)
       await db.recursiveDelete(profiles.doc(studentId))
       await students.doc(studentId).delete()
       await codes.doc(studentId).delete()
@@ -425,6 +436,77 @@ export function createHandlers({ db, auth, FieldValue, sendMail, now = Date.now 
       await leaveMeeting(studentId, meetingId)
       return { ok: true }
     },
+
+    /**
+     * 筆記: starts sharing a copy of a note. The app then writes its parts
+     * itself (firestore.rules) and calls finishNoteShare; the code does not
+     * work before that.
+     */
+    async createNoteShare(request) {
+      const { studentId, student } = await requireStudent(request)
+      const fields = cleanNoteShare(request.data)
+      if (!fields) throw fail('invalid-argument', '這本筆記太大，無法分享。')
+      const time = now()
+      // TTL deletes expired copies within a day or so; do not count them until then.
+      for (const share of (await noteShares.where('ownerId', '==', studentId).get()).docs) {
+        const { expiresAt, ready, createdAt } = share.data()
+        if (expiresAt.toMillis() <= time || (!ready && createdAt.toMillis() <= time - NOTE_UPLOAD_MS)) await removeNoteShare(share)
+      }
+      const share = noteShares.doc()
+      const expiresAt = new Date(time + NOTE_SHARE_MS)
+      const code = await db.runTransaction(async (tx) => {
+        const mine = await tx.get(noteShares.where('ownerId', '==', studentId))
+        if (mine.size >= MAX_NOTE_SHARES) throw fail('resource-exhausted', `最多同時分享 ${MAX_NOTE_SHARES} 本筆記，請先停止分享其他筆記。`)
+        const free = await freeInviteCode(tx, noteShareCodes)
+        tx.set(share, { ...fields, ownerId: studentId, ownerName: student.nickname ?? '', code: free, ready: false, createdAt: new Date(time), expiresAt })
+        tx.set(noteShareCodes.doc(free), { shareId: share.id, expiresAt })
+        return free
+      })
+      return { shareId: share.id, code, expiresAt: expiresAt.getTime() }
+    },
+
+    /** The last part is up: from now on the code works and the copy cannot change. */
+    async finishNoteShare(request) {
+      const { studentId } = await requireStudent(request)
+      const share = await ownNoteShare(studentId, request.data?.shareId)
+      const parts = await share.ref.collection('noteShareParts').count().get()
+      if (parts.data().count !== share.data().partCount) throw fail('failed-precondition', '筆記沒有上傳完整，請再試一次。')
+      await share.ref.update({ ready: true })
+      return { ok: true }
+    },
+
+    /** What a share code opens; its id lets the app read the parts. */
+    async openNoteShare(request) {
+      await requireStudent(request)
+      const code = cleanInviteCode(request.data?.code)
+      if (!code) throw fail('invalid-argument', '分享代碼是 6 個英文字母或數字。')
+      const shareId = cleanGroupId((await noteShareCodes.doc(code).get()).data()?.shareId)
+      const data = shareId ? (await noteShares.doc(shareId).get()).data() : undefined
+      if (!data?.ready || data.expiresAt.toMillis() <= now()) throw fail('not-found', '找不到這個代碼的筆記，可能已過期或停止分享。')
+      return { shareId, title: data.title, subject: data.subject, pageCount: data.pageCount, partCount: data.partCount, ownerName: data.ownerName }
+    },
+
+    /** Stops the code and deletes the copy; copies classmates already took stay theirs. */
+    async stopNoteShare(request) {
+      const { studentId } = await requireStudent(request)
+      const shareId = cleanGroupId(request.data?.shareId)
+      const share = shareId ? await noteShares.doc(shareId).get() : null
+      // Already expired and deleted is as good as stopped.
+      if (share?.exists && share.data().ownerId === studentId) await removeNoteShare(share)
+      return { ok: true }
+    },
+  }
+
+  async function ownNoteShare(studentId, value) {
+    const shareId = cleanGroupId(value)
+    const share = shareId ? await noteShares.doc(shareId).get() : null
+    if (!share?.exists || share.data().ownerId !== studentId) throw fail('not-found', '找不到這份分享，請重新分享。')
+    return share
+  }
+
+  async function removeNoteShare(share) {
+    await noteShareCodes.doc(share.data().code).delete()
+    await db.recursiveDelete(share.ref)
   }
 
   /** Removes the student and their availability; the last one out deletes the meeting, and an owner leaving hands it on. */

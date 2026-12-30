@@ -28,3 +28,7 @@ export const meetingCreate = onCall(options, (request) => handlers.createMeeting
 export const meetingJoin = onCall(options, (request) => handlers.joinMeeting(request))
 export const meetingUpdate = onCall(options, (request) => handlers.updateMeeting(request))
 export const meetingLeave = onCall(options, (request) => handlers.leaveMeeting(request))
+export const noteShareCreate = onCall(options, (request) => handlers.createNoteShare(request))
+export const noteShareFinish = onCall(options, (request) => handlers.finishNoteShare(request))
+export const noteShareOpen = onCall(options, (request) => handlers.openNoteShare(request))
+export const noteShareStop = onCall(options, (request) => handlers.stopNoteShare(request))

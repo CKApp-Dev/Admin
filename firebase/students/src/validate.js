@@ -182,3 +182,20 @@ export function cleanMeetingDecision(value, { dates, startHour, endHour }) {
   if (!Number.isInteger(start) || !Number.isInteger(end) || start < startHour || end > endHour || start >= end) return undefined
   return { date, start, end }
 }
+
+// 筆記 -----------------------------------------------------------------------
+
+/** Parts a shared note may have; firestore.rules caps each at 800,000 characters. */
+export const MAX_NOTE_PARTS = 24
+
+/** What is kept about a shared note besides its contents; null when malformed or too large. */
+export function cleanNoteShare(data) {
+  if (!data || typeof data !== 'object') return null
+  const { pageCount, partCount } = data
+  const title = cleanText(data.title, 60)
+  const subject = cleanOptionalText(data.subject, 20, false)
+  if (!title || subject === null) return null
+  if (!Number.isInteger(pageCount) || pageCount < 1 || pageCount > 1000) return null
+  if (!Number.isInteger(partCount) || partCount < 1 || partCount > MAX_NOTE_PARTS) return null
+  return { title, subject, pageCount, partCount }
+}
