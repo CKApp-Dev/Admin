@@ -56,6 +56,15 @@ CC BY-NC-ND 4.0 (`license`); the app refuses to share or publish a copy of
 someone else's public note again. A public copy has no code, stays 180 days, and
 each student can have 10. Turning it off deletes it.
 
+### Cost
+
+This uses only Firestore and Cloud Functions, both billed by use after a free
+allowance, with no minimum instances (nothing runs while idle) and at most 5
+per function. To keep it small, a public note is at most 8 parts (6.4 MB), old
+copies are deleted by TTL, and the list leaves out covers the phone already has.
+Set a budget alert in Google Cloud Billing; an alert only emails, it does not
+stop spending.
+
 ### Looking after public notes
 
 Three different students reporting a note hides it from everyone but its owner.

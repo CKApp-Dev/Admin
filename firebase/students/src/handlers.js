@@ -45,6 +45,8 @@ export const NOTE_SHARE_MS = 30 * 24 * 60 * 60 * 1000
 /** Public notes are counted apart from the ones with codes, and stay about a semester. */
 export const PUBLIC_NOTE_MS = 180 * 24 * 60 * 60 * 1000
 export const PUBLIC_NOTES_PAGE = 20
+/** Public notes are stored for months and downloaded by many, so they are smaller: 6.4 MB. Storage and traffic are billed. */
+export const MAX_PUBLIC_NOTE_PARTS = 8
 /** This many students reporting a public note hides it until an admin looks. */
 export const NOTE_REPORTS_TO_HIDE = 3
 const MAX_MUTES = 500
@@ -471,6 +473,7 @@ export function createHandlers({ db, auth, FieldValue, sendMail, now = Date.now 
       const isPublic = request.data.public === true
       if (isPublic && request.data.license !== NOTE_LICENSE) throw fail('failed-precondition', `公開筆記要先同意以 ${NOTE_LICENSE} 授權，請更新 CK APP 後再試。`)
       if (isPublic && (await noteBans.doc(studentId).get()).exists) throw fail('failed-precondition', '你的帳號目前不能公開筆記。')
+      if (isPublic && fields.partCount > MAX_PUBLIC_NOTE_PARTS) throw fail('invalid-argument', '這本筆記的照片或 PDF 太多，無法公開。可以用代碼分享。')
       const replaces = cleanGroupId(request.data.replaces)
       const time = now()
       // TTL deletes expired copies within a day or so; do not count them until then.
@@ -552,15 +555,18 @@ export function createHandlers({ db, auth, FieldValue, sendMail, now = Date.now 
     /**
      * Public notes, the newest first, a page at a time: `subject` narrows them
      * and `before` is the last page's `next`. With `mine`, all of the
-     * student's own, hidden ones too.
+     * student's own, hidden ones too. Covers of the notes in `have` are on the
+     * phone already and are left out, as traffic is billed.
      */
     async listNoteShares(request) {
       const { studentId } = await requireStudent(request)
+      const have = new Set(Array.isArray(request.data?.have) ? request.data.have.slice(0, 500) : [])
+      const listed = (share) => ({ ...publicNote(share, studentId), ...(have.has(share.id) ? { cover: '' } : {}) })
       if (request.data?.mine === true) {
         const mine = (await noteShares.where('ownerId', '==', studentId).get()).docs
           .filter((share) => canSeePublic(share.data(), studentId))
           .sort((a, b) => b.data().createdAt.toMillis() - a.data().createdAt.toMillis())
-        return { notes: mine.map((share) => publicNote(share, studentId)), next: null, muted: 0 }
+        return { notes: mine.map(listed), next: null, muted: 0 }
       }
       const subject = cleanNoteSubject(request.data?.subject)
       const { before } = request.data ?? {}
@@ -574,7 +580,7 @@ export function createHandlers({ db, auth, FieldValue, sendMail, now = Date.now 
         muted: muted.size,
         notes: page.docs
           .filter((share) => canSeePublic(share.data(), studentId) && !muted.has(share.data().ownerId))
-          .map((share) => publicNote(share, studentId)),
+          .map(listed),
         next: page.size === PUBLIC_NOTES_PAGE ? page.docs[page.size - 1].data().createdAt.toMillis() : null,
       }
     },
