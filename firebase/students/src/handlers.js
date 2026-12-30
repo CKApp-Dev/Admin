@@ -15,12 +15,20 @@
 //   meetings/{id}                 約開會: name, place, note, candidate days and hours, the chosen time, members (≤ 30), invite code
 //   meetings/{id}/availability/{studentId}  when a member can meet (written by the app, firestore.rules checks it)
 //   meetingCodes/{code}           invite code → meeting
+//   noteShares/{id}               筆記: a shared copy of a note: owner, title, subject, page and part counts, code, expiry
+//   noteShares/{id}/noteShareParts/{n}  the copy itself, cut into parts (written by the app, firestore.rules checks it)
+//   noteShareCodes/{code}         share code → shared copy
+//                                 A `public` copy has no code: every verified student finds it in noteShareList.
+//   noteReports/{shareId}_{studentId}  a report of a public note, for an admin to read
+//   noteMutes/{studentId}         whose public notes a student does not want to see
+//   noteBans/{studentId}          added by hand: this student may not publish notes
 import { HttpsError } from 'firebase-functions/v2/https'
 
 import { CODE_TTL_MS, MAX_ATTEMPTS, REQUESTS_PER_DEVICE_PER_HOUR, codeMatches, hashCode, newCode, newInviteCode, newSalt, nextSendTimes, secondsUntilSend } from './codes.js'
 import {
-  cleanCode, cleanGroupId, cleanGroupName, cleanInviteCode, cleanMeetingDates, cleanMeetingDecision, cleanMeetingHours,
-  cleanMeetingNote, cleanMeetingPlace, cleanMeetingTitle, cleanProfile, cleanStudentId, studentEmail,
+  NOTE_LICENSE, cleanCode, cleanGroupId, cleanGroupName, cleanInviteCode, cleanMeetingDates, cleanMeetingDecision, cleanMeetingHours,
+  cleanMeetingNote, cleanMeetingPlace, cleanMeetingTitle, cleanNoteCover, cleanNoteReport,
+  cleanNoteShare, cleanNoteSubject, cleanProfile, cleanStudentId, studentEmail,
 } from './validate.js'
 
 /** Devices one student can be signed in on at once; the oldest is signed out. */
@@ -31,6 +39,17 @@ export const MAX_GROUP_MEMBERS = 30
 export const MAX_MEETINGS_PER_STUDENT = 10
 /** The app reads a meeting's members' nicknames with one `in` query too. */
 export const MAX_MEETING_MEMBERS = 30
+/** Notes one student can be sharing at once, and how long each share code works. */
+export const MAX_NOTE_SHARES = 10
+export const NOTE_SHARE_MS = 30 * 24 * 60 * 60 * 1000
+/** Public notes are counted apart from the ones with codes, and stay about a semester. */
+export const PUBLIC_NOTE_MS = 180 * 24 * 60 * 60 * 1000
+export const PUBLIC_NOTES_PAGE = 20
+/** This many students reporting a public note hides it until an admin looks. */
+export const NOTE_REPORTS_TO_HIDE = 3
+const MAX_MUTES = 500
+/** An upload that has not finished by then was given up. */
+const NOTE_UPLOAD_MS = 60 * 60 * 1000
 
 function fail(code, message, details) {
   return new HttpsError(code, message, details)
@@ -62,6 +81,11 @@ export function createHandlers({ db, auth, FieldValue, sendMail, now = Date.now 
   const groupCodes = db.collection('studyGroupCodes')
   const meetings = db.collection('meetings')
   const meetingCodes = db.collection('meetingCodes')
+  const noteShares = db.collection('noteShares')
+  const noteShareCodes = db.collection('noteShareCodes')
+  const noteReports = db.collection('noteReports')
+  const noteMutes = db.collection('noteMutes')
+  const noteBans = db.collection('noteBans')
 
   /** A fresh invite code no group of `codes` uses yet, read inside `tx`. */
   async function freeInviteCode(tx, codes) {
@@ -266,6 +290,10 @@ export function createHandlers({ db, auth, FieldValue, sendMail, now = Date.now 
       const batch = db.batch()
       batch.update(students.doc(studentId), { ...details, updatedAt: FieldValue.serverTimestamp() })
       batch.update(profiles.doc(studentId), publicFields(details))
+      // Public notes name their author for months, so they follow the change.
+      for (const share of (await noteShares.where('ownerId', '==', studentId).get()).docs) {
+        if (share.data().public) batch.update(share.ref, { ownerName: details.nickname, ownerGrade: details.grade })
+      }
       await batch.commit()
       return { ok: true }
     },
@@ -296,6 +324,9 @@ export function createHandlers({ db, auth, FieldValue, sendMail, now = Date.now 
       const { studentId, student } = await requireStudent(request)
       for (const groupId of student.groupIds ?? []) await leaveGroup(studentId, groupId)
       for (const meetingId of student.meetingIds ?? []) await leaveMeeting(studentId, meetingId)
+      for (const share of (await noteShares.where('ownerId', '==', studentId).get()).docs) await removeNoteShare(share)
+      for (const report of (await noteReports.where('reporterId', '==', studentId).get()).docs) await report.ref.delete()
+      await noteMutes.doc(studentId).delete()
       await db.recursiveDelete(profiles.doc(studentId))
       await students.doc(studentId).delete()
       await codes.doc(studentId).delete()
@@ -425,6 +456,196 @@ export function createHandlers({ db, auth, FieldValue, sendMail, now = Date.now 
       await leaveMeeting(studentId, meetingId)
       return { ok: true }
     },
+
+    /**
+     * 筆記: starts sharing a copy of a note. The app then writes its parts
+     * itself (firestore.rules) and calls finishNoteShare; the code does not
+     * work before that. With `public` it gets no code but is listed for every
+     * verified student. `replaces` names the student's copy this one takes
+     * over from once it is finished.
+     */
+    async createNoteShare(request) {
+      const { studentId, student } = await requireStudent(request)
+      const fields = cleanNoteShare(request.data)
+      if (!fields) throw fail('invalid-argument', '這本筆記太大，無法分享。')
+      const isPublic = request.data.public === true
+      if (isPublic && request.data.license !== NOTE_LICENSE) throw fail('failed-precondition', `公開筆記要先同意以 ${NOTE_LICENSE} 授權，請更新 CK APP 後再試。`)
+      if (isPublic && (await noteBans.doc(studentId).get()).exists) throw fail('failed-precondition', '你的帳號目前不能公開筆記。')
+      const replaces = cleanGroupId(request.data.replaces)
+      const time = now()
+      // TTL deletes expired copies within a day or so; do not count them until then.
+      for (const share of (await noteShares.where('ownerId', '==', studentId).get()).docs) {
+        const { expiresAt, ready, createdAt } = share.data()
+        if (expiresAt.toMillis() <= time || (!ready && createdAt.toMillis() <= time - NOTE_UPLOAD_MS)) await removeNoteShare(share)
+      }
+      const share = noteShares.doc()
+      const expiresAt = new Date(time + (isPublic ? PUBLIC_NOTE_MS : NOTE_SHARE_MS))
+      const code = await db.runTransaction(async (tx) => {
+        const mine = await tx.get(noteShares.where('ownerId', '==', studentId))
+        const others = mine.docs.filter((other) => other.id !== replaces && (other.data().public === true) === isPublic)
+        if (others.length >= MAX_NOTE_SHARES) {
+          throw fail('resource-exhausted', isPublic
+            ? `最多同時公開 ${MAX_NOTE_SHARES} 本筆記，請先取消公開其他筆記。`
+            : `最多同時分享 ${MAX_NOTE_SHARES} 本筆記，請先停止分享其他筆記。`)
+        }
+        const old = mine.docs.find((other) => other.id === replaces && (other.data().public === true) === isPublic)
+        const free = isPublic ? '' : await freeInviteCode(tx, noteShareCodes)
+        tx.set(share, {
+          ...fields, ownerId: studentId, ownerName: student.nickname ?? '', code: free, ready: false, createdAt: new Date(time), expiresAt,
+          public: isPublic, listed: false, hidden: false, replaces: old?.id ?? '',
+          ...(isPublic ? { license: NOTE_LICENSE, ownerGrade: student.grade ?? 0, cover: cleanNoteCover(request.data.cover), reporterIds: [] } : {}),
+        })
+        if (free) tx.set(noteShareCodes.doc(free), { shareId: share.id, expiresAt })
+        return free
+      })
+      return { shareId: share.id, code, expiresAt: expiresAt.getTime() }
+    },
+
+    /** The last part is up: from now on the code works and the copy cannot change. */
+    async finishNoteShare(request) {
+      const { studentId } = await requireStudent(request)
+      const share = await ownNoteShare(studentId, request.data?.shareId)
+      const parts = await share.ref.collection('noteShareParts').count().get()
+      if (parts.data().count !== share.data().partCount) throw fail('failed-precondition', '筆記沒有上傳完整，請再試一次。')
+      const { replaces } = share.data()
+      const old = replaces ? await noteShares.doc(replaces).get() : null
+      await db.runTransaction(async (tx) => {
+        // Reports follow the note to its new copy, so a new upload does not clear them.
+        const before = old ? (await tx.get(old.ref)).data() : undefined
+        const hidden = before?.hidden === true
+        tx.update(share.ref, {
+          ready: true, listed: share.data().public === true && !hidden, hidden, replaces: '',
+          ...(before?.reporterIds ? { reporterIds: before.reporterIds } : {}),
+        })
+      })
+      if (old?.exists) await removeNoteShare(old)
+      return { ok: true }
+    },
+
+    /** What a share code, or a public note's id, opens; the id lets the app read the parts. */
+    async openNoteShare(request) {
+      const { studentId } = await requireStudent(request)
+      if (request.data?.shareId !== undefined) {
+        const id = cleanGroupId(request.data.shareId)
+        const share = id ? await noteShares.doc(id).get() : null
+        if (!share?.exists || !canSeePublic(share.data(), studentId)) throw fail('not-found', '這本筆記已經取消公開。')
+        return publicNote(share, studentId)
+      }
+      const code = cleanInviteCode(request.data?.code)
+      if (!code) throw fail('invalid-argument', '分享代碼是 6 個英文字母或數字。')
+      const shareId = cleanGroupId((await noteShareCodes.doc(code).get()).data()?.shareId)
+      const data = shareId ? (await noteShares.doc(shareId).get()).data() : undefined
+      if (!data?.ready || data.expiresAt.toMillis() <= now()) throw fail('not-found', '找不到這個代碼的筆記，可能已過期或停止分享。')
+      return { shareId, title: data.title, subject: data.subject, pageCount: data.pageCount, partCount: data.partCount, ownerName: data.ownerName }
+    },
+
+    /** Stops the code and deletes the copy; copies classmates already took stay theirs. */
+    async stopNoteShare(request) {
+      const { studentId } = await requireStudent(request)
+      const shareId = cleanGroupId(request.data?.shareId)
+      const share = shareId ? await noteShares.doc(shareId).get() : null
+      // Already expired and deleted is as good as stopped.
+      if (share?.exists && share.data().ownerId === studentId) await removeNoteShare(share)
+      return { ok: true }
+    },
+
+    /**
+     * Public notes, the newest first, a page at a time: `subject` narrows them
+     * and `before` is the last page's `next`. With `mine`, all of the
+     * student's own, hidden ones too.
+     */
+    async listNoteShares(request) {
+      const { studentId } = await requireStudent(request)
+      if (request.data?.mine === true) {
+        const mine = (await noteShares.where('ownerId', '==', studentId).get()).docs
+          .filter((share) => canSeePublic(share.data(), studentId))
+          .sort((a, b) => b.data().createdAt.toMillis() - a.data().createdAt.toMillis())
+        return { notes: mine.map((share) => publicNote(share, studentId)), next: null, muted: 0 }
+      }
+      const subject = cleanNoteSubject(request.data?.subject)
+      const { before } = request.data ?? {}
+      let query = noteShares.where('listed', '==', true)
+      if (subject !== null) query = query.where('subject', '==', subject)
+      query = query.orderBy('createdAt', 'desc')
+      if (Number.isSafeInteger(before) && before > 0) query = query.startAfter(new Date(before))
+      const [page, mutes] = await Promise.all([query.limit(PUBLIC_NOTES_PAGE).get(), noteMutes.doc(studentId).get()])
+      const muted = new Set(mutes.data()?.ownerIds ?? [])
+      return {
+        muted: muted.size,
+        notes: page.docs
+          .filter((share) => canSeePublic(share.data(), studentId) && !muted.has(share.data().ownerId))
+          .map((share) => publicNote(share, studentId)),
+        next: page.size === PUBLIC_NOTES_PAGE ? page.docs[page.size - 1].data().createdAt.toMillis() : null,
+      }
+    },
+
+    /** Reports a public note. Enough students doing so hides it; an admin finds the reports in noteReports. */
+    async reportNoteShare(request) {
+      const { studentId } = await requireStudent(request)
+      const report = cleanNoteReport(request.data)
+      if (!report) throw fail('invalid-argument', '請選擇檢舉的原因，說明最多 200 個字。')
+      const shareId = cleanGroupId(request.data.shareId)
+      if (!shareId) throw fail('not-found', '這本筆記已經取消公開。')
+      await db.runTransaction(async (tx) => {
+        const share = await tx.get(noteShares.doc(shareId))
+        const data = share.data()
+        if (!data || !canSeePublic(data, studentId)) throw fail('not-found', '這本筆記已經取消公開。')
+        if (data.ownerId === studentId) throw fail('failed-precondition', '這是你自己的筆記。')
+        const reporterIds = [...new Set([...(data.reporterIds ?? []), studentId])]
+        const hidden = reporterIds.length >= NOTE_REPORTS_TO_HIDE
+        tx.set(noteReports.doc(`${shareId}_${studentId}`), {
+          ...report, shareId, title: data.title, ownerId: data.ownerId, reporterId: studentId, createdAt: new Date(now()),
+        })
+        tx.update(share.ref, { reporterIds, ...(hidden ? { hidden, listed: false } : {}) })
+      })
+      console.warn('Public note reported', { shareId, reason: report.reason })
+      return { ok: true }
+    },
+
+    /** Leaves the author of `shareId` out of this student's lists; with `clear`, shows everyone again. */
+    async muteNoteAuthor(request) {
+      const { studentId } = await requireStudent(request)
+      if (request.data?.clear === true) {
+        await noteMutes.doc(studentId).delete()
+        return { ok: true }
+      }
+      const shareId = cleanGroupId(request.data?.shareId)
+      const data = shareId ? (await noteShares.doc(shareId).get()).data() : undefined
+      if (!data?.public || data.ownerId === studentId) throw fail('not-found', '找不到這本筆記的作者。')
+      await db.runTransaction(async (tx) => {
+        const mutes = await tx.get(noteMutes.doc(studentId))
+        const ownerIds = [...new Set([...(mutes.data()?.ownerIds ?? []), data.ownerId])].slice(-MAX_MUTES)
+        tx.set(mutes.ref, { ownerIds })
+      })
+      return { ok: true }
+    },
+  }
+
+  /** Everyone sees a public note until it expires or is hidden; its owner sees it hidden too. */
+  function canSeePublic(data, studentId) {
+    return data.public === true && data.ready && data.expiresAt.toMillis() > now() && (!data.hidden || data.ownerId === studentId)
+  }
+
+  /** What other students get of a public note: the nickname and grade, never the 學號. */
+  function publicNote(share, studentId) {
+    const { title, subject, pageCount, partCount, ownerName, ownerGrade, cover, license, createdAt, expiresAt, hidden, ownerId } = share.data()
+    return {
+      shareId: share.id, title, subject, pageCount, partCount, ownerName, ownerGrade, cover, license,
+      createdAt: createdAt.toMillis(), expiresAt: expiresAt.toMillis(), mine: ownerId === studentId, hidden,
+    }
+  }
+
+  async function ownNoteShare(studentId, value) {
+    const shareId = cleanGroupId(value)
+    const share = shareId ? await noteShares.doc(shareId).get() : null
+    if (!share?.exists || share.data().ownerId !== studentId) throw fail('not-found', '找不到這份分享，請重新分享。')
+    return share
+  }
+
+  async function removeNoteShare(share) {
+    const { code } = share.data()
+    if (code) await noteShareCodes.doc(code).delete()
+    await db.recursiveDelete(share.ref)
   }
 
   /** Removes the student and their availability; the last one out deletes the meeting, and an owner leaving hands it on. */

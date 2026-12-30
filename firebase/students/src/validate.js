@@ -182,3 +182,42 @@ export function cleanMeetingDecision(value, { dates, startHour, endHour }) {
   if (!Number.isInteger(start) || !Number.isInteger(end) || start < startHour || end > endHour || start >= end) return undefined
   return { date, start, end }
 }
+
+// 筆記 -----------------------------------------------------------------------
+
+/** Parts a shared note may have; firestore.rules caps each at 800,000 characters. */
+export const MAX_NOTE_PARTS = 24
+
+/** What is kept about a shared note besides its contents; null when malformed or too large. */
+export function cleanNoteShare(data) {
+  if (!data || typeof data !== 'object') return null
+  const { pageCount, partCount } = data
+  const title = cleanText(data.title, 60)
+  const subject = cleanOptionalText(data.subject, 20, false)
+  if (!title || subject === null) return null
+  if (!Number.isInteger(pageCount) || pageCount < 1 || pageCount > 1000) return null
+  if (!Number.isInteger(partCount) || partCount < 1 || partCount > MAX_NOTE_PARTS) return null
+  return { title, subject, pageCount, partCount }
+}
+
+/** What every public note is licensed under; the app names it when the student agrees to publish. */
+export const NOTE_LICENSE = 'CC BY-NC-ND 4.0'
+
+/** A public note's small cover: a JPEG in base64, or '' without one (or with one that is not). */
+export function cleanNoteCover(value) {
+  return typeof value === 'string' && value.length <= 100_000 && /^\/9j\/[A-Za-z0-9+/]+={0,2}$/.test(value) ? value : ''
+}
+
+/** The 科目 a list of public notes is narrowed to ('' is 其他), or null for all of them. */
+export function cleanNoteSubject(value) {
+  return typeof value === 'string' ? cleanOptionalText(value, 20, false) : null
+}
+
+export const NOTE_REPORT_REASONS = ['inappropriate', 'privacy', 'copyright', 'other']
+
+/** Why a public note is reported; null when malformed. */
+export function cleanNoteReport(data) {
+  const reason = NOTE_REPORT_REASONS.includes(data?.reason) ? data.reason : ''
+  const detail = cleanOptionalText(data?.detail, 200, true)
+  return reason && detail !== null ? { reason, detail } : null
+}
