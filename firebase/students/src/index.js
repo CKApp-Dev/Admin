@@ -7,7 +7,8 @@ import { FieldValue, getFirestore } from 'firebase-admin/firestore'
 import { onCall } from 'firebase-functions/v2/https'
 
 import { createHandlers } from './handlers.js'
-import { MAIL_SECRETS, sendVerificationEmail } from './mail.js'
+import { NO_SECRETS } from './credentials.js'
+import { sendVerificationEmail } from './mail.js'
 
 const app = initializeApp()
 const handlers = createHandlers({ db: getFirestore(app), auth: getAuth(app), FieldValue, sendMail: sendVerificationEmail })
@@ -16,7 +17,7 @@ const handlers = createHandlers({ db: getFirestore(app), auth: getAuth(app), Fie
 // cap bounds the bill if someone hammers them.
 const options = { region: 'asia-east1', maxInstances: 5, timeoutSeconds: 30, memory: '256MiB' }
 
-export const studentRequestCode = onCall({ ...options, secrets: MAIL_SECRETS }, (request) => handlers.requestCode(request))
+export const studentRequestCode = onCall({ ...options, secrets: NO_SECRETS }, (request) => handlers.requestCode(request))
 export const studentVerifyCode = onCall(options, (request) => handlers.verifyCode(request))
 export const studentUpdateProfile = onCall(options, (request) => handlers.updateProfile(request))
 export const studentSignOut = onCall(options, (request) => handlers.signOut(request))

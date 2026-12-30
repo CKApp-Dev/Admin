@@ -8,6 +8,7 @@
     "node": "22"
   },
   "scripts": {
+    "secrets:export": "node scripts/secretsToEnv.js",
     "test": "node --test \"test/*.test.js\"",
     "test:emulator": "firebase emulators:exec --config ../firebase.json --project demo-ck-announcements --only firestore,auth 'node --test --test-concurrency=1 test-emulator/*.test.js'"
   },
