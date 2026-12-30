@@ -82,16 +82,23 @@ npm run test:emulator  # the whole flow and firestore.rules, on the Firestore an
 
 Billing is already enabled for the Cloud Run announcement worker.
 
-1. **AWS SES.** The mail uses the same four Secret Manager secrets as the
-   Souvenir and Tickets functions. Secrets belong to a project, so set them
-   again here (the same values can be reused):
+1. **AWS SES.** The keys live in `firebase/students/.env.ck-app-database` on
+   the computer of whoever deploys. The deploy sets them as environment
+   variables, which is free; Secret Manager bills for every stored version.
 
    ```sh
-   firebase functions:secrets:set AWS_ACCESS_KEY_ID --project ck-app-database
-   firebase functions:secrets:set AWS_SECRET_ACCESS_KEY --project ck-app-database
-   firebase functions:secrets:set SENDER_EMAIL --project ck-app-database   # a verified SES sender
-   firebase functions:secrets:set AWS_REGION --project ck-app-database     # that SES identity's region
+   AWS_ACCESS_KEY_ID=
+   AWS_SECRET_ACCESS_KEY=
+   # a verified SES sender
+   SENDER_EMAIL=
+   # that SES identity's region
+   AWS_REGION=
    ```
+
+   Never commit this file: the repository is public. `.gitignore` covers it,
+   and `firebase.json` keeps it out of the uploaded source. Anyone who can view
+   the functions in the Google Cloud console can read the values. A deploy asks
+   for any that is missing.
 
    The SES account must be out of the sandbox, otherwise it only delivers to
    verified addresses.
@@ -109,6 +116,23 @@ Billing is already enabled for the Cloud Run announcement worker.
 3. **Check** with one real student account: request a code, confirm it
    arrives in the school Gmail and not in spam, verify, start a timer, and
    watch the status from a second verified phone in a shared group.
+
+### Moving from Secret Manager (once)
+
+1. From `firebase/`, copy the current values into the file (nothing is printed
+   or deleted):
+
+   ```sh
+   npm --prefix students ci
+   npm --prefix students run secrets:export
+   ```
+2. Deploy as above, and check that a verification code arrives.
+3. Only then delete the secrets. This cannot be undone:
+
+   ```sh
+   gcloud secrets list --project ck-app-database
+   gcloud secrets delete NAME --project ck-app-database   # for each one
+   ```
 
 ## Known limits
 

@@ -26,7 +26,8 @@
         "node_modules",
         ".git",
         "test",
-        "*.local"
+        "*.local",
+        ".env*"
       ]
     }
   ]

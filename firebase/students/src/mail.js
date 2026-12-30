@@ -1,9 +1,6 @@
-// The verification email, sent through AWS SES with the same Secret Manager
-// secrets as the Souvenir and Tickets projects (set them again in
-// ck-app-database; secrets are per project).
+// The verification email, sent through AWS SES with the keys in
+// .env.ck-app-database (see credentials.js).
 import { SESv2Client, SendEmailCommand } from '@aws-sdk/client-sesv2'
-
-export const MAIL_SECRETS = ['AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'SENDER_EMAIL', 'AWS_REGION']
 
 function escapeHtml(text) {
   return String(text).replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char])
@@ -48,7 +45,7 @@ function ses() {
 
 export async function sendVerificationEmail({ to, name, code, minutes }) {
   const sender = (process.env.SENDER_EMAIL || '').trim()
-  if (!sender) throw new Error('Missing SENDER_EMAIL secret')
+  if (!sender) throw new Error('Missing SENDER_EMAIL')
   const message = verificationMessage({ name, code, minutes })
   await ses().send(new SendEmailCommand({
     FromEmailAddress: `"CK APP 建中卷王" <${sender}>`,
