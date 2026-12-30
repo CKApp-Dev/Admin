@@ -267,8 +267,11 @@ service cloud.firestore {
     // 筆記's share codes. Only firebase/students writes noteShares/* and
     // noteShareCodes/*. The owner uploads the copy in parts until the function
     // marks it ready, and after that nobody can change it. A verified student
-    // learns a copy's id only by typing its code (noteShareOpen), and no list
-    // is allowed, so the id is what lets them read the parts.
+    // learns a copy's id only by typing its code (noteShareOpen) or, for one
+    // made public, from noteShareList. No list is allowed here, so the id is
+    // what lets them read the parts. A copy hidden after reports is closed
+    // to everyone but its owner.
+    // noteReports, noteMutes and noteBans fall to the default deny.
     match /noteShares/{shareId}/noteShareParts/{part} {
       function share() {
         return get(/databases/$(database)/documents/noteShares/$(shareId)).data;
@@ -279,7 +282,9 @@ service cloud.firestore {
           && data.data is string && data.data.size() > 0 && data.data.size() <= 800000
           && data.expiresAt == share().expiresAt;
       }
-      allow get: if isStudent() && share().ready == true && share().expiresAt > request.time;
+      allow get: if isStudent() && share().ready == true
+        && (share().get('hidden', false) == false || share().ownerId == studentId())
+        && share().expiresAt > request.time;
       allow create, update: if isStudent() && share().ownerId == studentId() && share().ready == false
         && part.matches('0|[1-9][0-9]?') && int(part) < share().partCount
         && validPart(request.resource.data);

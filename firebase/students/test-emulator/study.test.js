@@ -347,3 +347,131 @@ test('rules: a shared note is written by its owner, then read by verified studen
   await set('open', { ready: true, expiresAt: Timestamp.fromMillis(Date.now() - 1000) })
   await assertFails(getDoc(at(student('1130525'), '0')), 'not once it expired')
 })
+
+/** Students 1130524, 1130525 … on devices of the same name, and what calls as them. */
+async function classmates(count) {
+  const out = []
+  for (let i = 0; i < count; i += 1) {
+    const studentId = String(1130524 + i)
+    await device(`p${i}`)
+    await verify(`p${i}`, { ...signUp, studentId, nickname: `同學${i}` })
+    out.push((data) => call(`p${i}`, data, { studentId }))
+  }
+  return out
+}
+
+async function publish(as, data = {}) {
+  const { shareId, code } = await handlers.createNoteShare(as({ ...note, partCount: 1, public: true, license: 'CC BY-NC-ND 4.0', ...data }))
+  await db.doc(`noteShares/${shareId}/noteShareParts/0`).set({ data: 'x' })
+  await handlers.finishNoteShare(as({ shareId }))
+  clock += 1000
+  return { shareId, code }
+}
+const titles = ({ notes }) => notes.map(({ title }) => title)
+
+test('public notes: listed for verified students, by subject and page, until taken down', async () => {
+  const [a, b] = await classmates(2)
+  const cover = '/9j/4AAQ'
+  const math = await publish(a, { title: '數學', cover })
+  await publish(b, { title: '物理', subject: '物理' })
+  // One with a code, and one still being uploaded, are not in the list.
+  const coded = await handlers.createNoteShare(a(note))
+  await handlers.createNoteShare(a({ ...note, public: true, license: 'CC BY-NC-ND 4.0' }))
+  await assert.rejects(handlers.createNoteShare(a({ ...note, public: true })), /同意以 CC BY-NC-ND 4\.0 授權/)
+  assert.equal(math.code, '')
+
+  const list = await handlers.listNoteShares(b())
+  assert.deepEqual(titles(list), ['物理', '數學'])
+  assert.equal(list.next, null)
+  const [, seen] = list.notes
+  assert.deepEqual([seen.shareId, seen.ownerName, seen.ownerGrade, seen.cover, seen.license, seen.mine, seen.hidden], [math.shareId, '同學0', 2, cover, 'CC BY-NC-ND 4.0', false, false])
+  await handlers.updateProfile(a({ ...signUp, nickname: '新暱稱' }))
+  assert.equal((await handlers.listNoteShares(b())).notes[1].ownerName, '新暱稱')
+  assert.equal(JSON.stringify(list).includes('1130524'), false, 'the 學號 stays private')
+  assert.deepEqual(titles(await handlers.listNoteShares(b({ subject: '數學' }))), ['數學'])
+  assert.deepEqual(titles(await handlers.listNoteShares(b({ subject: '' }))), [])
+  assert.deepEqual(titles(await handlers.listNoteShares(b({ mine: true }))), ['物理'])
+  assert.equal((await handlers.openNoteShare(b({ shareId: math.shareId }))).partCount, 1)
+  await assert.rejects(handlers.openNoteShare(b({ shareId: coded.shareId })), /取消公開/, 'a coded share only opens by its code')
+  await assert.rejects(handlers.listNoteShares(call('x')), /建中學生驗證/)
+
+  await handlers.stopNoteShare(b({ shareId: math.shareId }))
+  assert.equal((await handlers.listNoteShares(b())).notes.length, 2, 'only its owner takes it down')
+  await handlers.stopNoteShare(a({ shareId: math.shareId }))
+  assert.deepEqual(titles(await handlers.listNoteShares(b())), ['物理'])
+  await assert.rejects(handlers.openNoteShare(b({ shareId: math.shareId })), /取消公開/)
+  clock += 180 * 24 * 60 * 60 * 1000
+  assert.deepEqual(titles(await handlers.listNoteShares(b())), [], 'expired, though TTL has not deleted it yet')
+})
+
+test('public notes: pages, ten each, a new copy in place of the old', async () => {
+  const [a, b, c] = await classmates(3)
+  for (const as of [a, b]) for (let i = 0; i < 10; i += 1) await publish(as)
+  const last = await publish(c, { title: '最新' })
+  const first = await handlers.listNoteShares(c())
+  assert.equal(first.notes.length, 20)
+  const second = await handlers.listNoteShares(c({ before: first.next }))
+  assert.deepEqual([second.notes.length, second.next], [1, null])
+  assert.equal(new Set([...first.notes, ...second.notes].map(({ shareId }) => shareId)).size, 21)
+
+  await assert.rejects(handlers.createNoteShare(a({ ...note, public: true, license: 'CC BY-NC-ND 4.0' })), /最多同時公開 10 本/)
+  await handlers.createNoteShare(a(note))
+  const [mine] = (await handlers.listNoteShares(a({ mine: true }))).notes
+  await publish(a, { title: '更新', replaces: mine.shareId })
+  const after = await handlers.listNoteShares(a({ mine: true }))
+  assert.equal(after.notes.length, 10)
+  assert.equal(after.notes.some(({ shareId }) => shareId === mine.shareId), false)
+  await publish(a, { title: '搶走', replaces: last.shareId }).then(() => assert.fail('someone else’s'), (error) => assert.match(error.message, /10 本/))
+  assert.equal((await handlers.openNoteShare(b({ shareId: last.shareId }))).title, '最新')
+})
+
+test('public notes: three reports hide one, an author can be muted, and a banned student cannot publish', async () => {
+  const [a, b, c, d] = await classmates(4)
+  const { shareId } = await publish(a)
+  const report = (as, reason = 'privacy') => handlers.reportNoteShare(as({ shareId, reason }))
+  await assert.rejects(report(a), /你自己的筆記/)
+  await assert.rejects(report(b, 'x'), /原因/)
+  await report(b)
+  await report(b)
+  await report(c)
+  assert.equal((await handlers.listNoteShares(d())).notes.length, 1, 'two students are not enough')
+  // An update does not wash the reports off.
+  const next = await publish(a, { replaces: shareId })
+  await handlers.reportNoteShare(d({ shareId: next.shareId, reason: 'other', detail: '說明' }))
+  assert.equal((await handlers.listNoteShares(d())).notes.length, 0)
+  await assert.rejects(handlers.openNoteShare(d({ shareId: next.shareId })), /取消公開/)
+  assert.deepEqual((await handlers.listNoteShares(a({ mine: true }))).notes.map(({ hidden }) => hidden), [true])
+  const again = await publish(a, { replaces: next.shareId })
+  assert.equal((await db.doc(`noteShares/${again.shareId}`).get()).data().listed, false)
+  assert.equal((await db.collection('noteReports').get()).size, 3)
+
+  const other = await publish(a, { title: '另一本' })
+  await handlers.muteNoteAuthor(b({ shareId: other.shareId }))
+  const quiet = await handlers.listNoteShares(b())
+  assert.deepEqual([quiet.notes.length, quiet.muted], [0, 1])
+  assert.equal((await handlers.listNoteShares(c())).notes.length, 1)
+  await handlers.muteNoteAuthor(b({ clear: true }))
+  assert.equal((await handlers.listNoteShares(b())).notes.length, 1)
+
+  await db.doc('noteBans/1130526').set({})
+  await assert.rejects(handlers.createNoteShare(c({ ...note, public: true, license: 'CC BY-NC-ND 4.0' })), /不能公開/)
+  await handlers.createNoteShare(c(note))
+  await handlers.deleteAccount(b())
+  assert.equal((await db.collection('noteReports').get()).size, 2)
+})
+
+test('rules: a hidden note closes, and the moderation data is private', async () => {
+  const set = (path, data) => env.withSecurityRulesDisabled((context) => setDoc(doc(context.firestore(), path), data))
+  const share = { ownerId: '1130524', partCount: 1, public: true, ready: true, expiresAt: Timestamp.fromMillis(Date.now() + 60_000) }
+  await set('noteShares/s/noteShareParts/0', { data: 'x' })
+  await set('noteShares/s', { ...share, hidden: false })
+  await assertSucceeds(getDoc(doc(student('1130525'), 'noteShares/s/noteShareParts/0')))
+  await set('noteShares/s', { ...share, hidden: true })
+  await assertFails(getDoc(doc(student('1130525'), 'noteShares/s/noteShareParts/0')))
+  await assertSucceeds(getDoc(doc(student('1130524'), 'noteShares/s/noteShareParts/0')))
+  for (const path of ['noteReports/s_1130524', 'noteMutes/1130524', 'noteBans/1130524']) {
+    await set(path, { ownerIds: [] })
+    await assertFails(getDoc(doc(student('1130524'), path)))
+    await assertFails(setDoc(doc(student('1130524'), path), {}))
+  }
+})

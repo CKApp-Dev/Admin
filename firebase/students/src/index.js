@@ -32,3 +32,6 @@ export const noteShareCreate = onCall(options, (request) => handlers.createNoteS
 export const noteShareFinish = onCall(options, (request) => handlers.finishNoteShare(request))
 export const noteShareOpen = onCall(options, (request) => handlers.openNoteShare(request))
 export const noteShareStop = onCall(options, (request) => handlers.stopNoteShare(request))
+export const noteShareList = onCall(options, (request) => handlers.listNoteShares(request))
+export const noteShareReport = onCall(options, (request) => handlers.reportNoteShare(request))
+export const noteShareMute = onCall(options, (request) => handlers.muteNoteAuthor(request))

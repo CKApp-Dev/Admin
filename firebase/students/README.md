@@ -30,8 +30,11 @@ a fourth signs out the oldest.
 | `studyGroups/{id}`: name, owner, members (≤ 30), invite code | its members | these functions |
 | `meetings/{id}` (約開會): name, place, note, 1–7 candidate days, hours, chosen time, owner, members (≤ 30), invite code | its members | these functions (`meetingCreate`, `meetingJoin`, `meetingUpdate`, `meetingLeave`) |
 | `meetings/{id}/availability/{學號}`: per candidate day, 24 `0`/`1` hours | the meeting's members | that member (shape checked by the rules) |
-| `noteShares/{id}` (筆記): owner, nickname, title, subject, page and part counts, code, expiry | nobody (`noteShareOpen` returns it for its code) | these functions (`noteShareCreate`, `noteShareFinish`, `noteShareOpen`, `noteShareStop`) |
+| `noteShares/{id}` (筆記): owner, nickname, title, subject, page and part counts, code, expiry | nobody (`noteShareOpen` returns it for its code; `noteShareList` returns the `public` ones, without the 學號) | these functions (`noteShareCreate`, `noteShareFinish`, `noteShareOpen`, `noteShareStop`, `noteShareList`, `noteShareReport`, `noteShareMute`) |
 | `noteShares/{id}/noteShareParts/{n}`: the copied note, cut into at most 24 parts of 800,000 characters | verified students who have the id, until it expires | the owner, until `noteShareFinish` |
+| `noteReports/{id}_{學號}`: a reported public note, its owner, the reporter, the reason | nobody (read them in the Firebase console) | these functions |
+| `noteMutes/{學號}`: whose public notes a student hides | nobody | these functions |
+| `noteBans/{學號}`: may not publish notes | nobody | you, in the Firebase console |
 | `studentCodes`, `studentCodeDevices`, `studyGroupCodes`, `meetingCodes`, `noteShareCodes` | nobody | these functions |
 
 約開會 (校園 → 約開會) uses the same verified account: a student creates a
@@ -45,6 +48,24 @@ time. Another verified student types the code and gets their own copy, so
 later edits are not passed on. Stopping a share, or deleting the account,
 deletes the copy; Firestore TTL (`expiresAt` in `firestore.indexes.json`)
 deletes expired ones. The students who open a code see the owner's nickname.
+
+A student can also make a note public (`public: true`): every verified student
+then finds it in 同學的公開筆記 with its cover, the owner's nickname and grade,
+and can read it or take a copy. The student first agrees to license it under
+CC BY-NC-ND 4.0 (`license`); the app refuses to share or publish a copy of
+someone else's public note again. A public copy has no code, stays 180 days, and
+each student can have 10. Turning it off deletes it.
+
+### Looking after public notes
+
+Three different students reporting a note hides it from everyone but its owner.
+Each report is a document in `noteReports` and a `Public note reported` line in
+the functions' log. In the Firebase console:
+
+- to put a hidden note back, set `hidden` to `false`, `listed` to `true` and
+  `reporterIds` to `[]` in `noteShares/{shareId}`;
+- to hide one yourself, set `hidden` to `true` and `listed` to `false`;
+- to stop a student from publishing, create an empty document `noteBans/{學號}`.
 
 Other students see only nickname, grade, class and study time. The rules stop
 the public daily total from growing faster than real time since the last
