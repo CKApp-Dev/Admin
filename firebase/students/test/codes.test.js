@@ -41,7 +41,8 @@ test('sending is limited to once a minute and five times an hour', () => {
 test('the email names the code and escapes the name', () => {
   const message = verificationMessage({ name: '<b>王</b>', code: '012345', minutes: 10 })
   assert.match(message.subject, /012345/)
-  assert.match(message.text, /012345，10 分鐘內有效/)
+  assert.match(message.text, /10 分鐘內有效。\n\n012345\n/)
+  assert.match(message.html, />012345</, 'in one piece, to copy or fill in')
   assert.match(message.html, /&lt;b&gt;王&lt;\/b&gt;/)
   assert.doesNotMatch(message.html, /<b>王/)
 })
@@ -49,7 +50,7 @@ test('the email names the code and escapes the name', () => {
 test('the email is for every feature, and the website has its logo', () => {
   const { subject, text, html } = verificationMessage({ name: '王', code: '012345', minutes: 10 })
   assert.equal(subject, 'CK APP 建中學生驗證碼：012345')
-  for (const body of [text, html]) assert.match(body, /就能使用筆記、建中卷王和約開會/)
+  for (const body of [text, html]) for (const feature of ['筆記', '建中卷王', '約開會', '10 分鐘內有效']) assert.ok(body.includes(feature))
   const [, logo] = html.match(/src="https:\/\/ckapp\.cksc\.tw\/([^"]+)"/)
   assert.ok(existsSync(new URL(`../../../public/${logo}`, import.meta.url)))
 })
