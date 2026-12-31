@@ -28,7 +28,7 @@ import { CODE_TTL_MS, MAX_ATTEMPTS, REQUESTS_PER_DEVICE_PER_HOUR, codeMatches, h
 import {
   NOTE_LICENSE, cleanCode, cleanGroupId, cleanGroupName, cleanInviteCode, cleanMeetingDates, cleanMeetingDecision, cleanMeetingHours,
   cleanMeetingNote, cleanMeetingPlace, cleanMeetingTitle, cleanNoteCover, cleanNoteReport,
-  cleanNoteShare, cleanNoteSubject, cleanProfile, cleanPurpose, cleanStudentId, studentEmail,
+  cleanNoteShare, cleanNoteSubject, cleanProfile, cleanStudentId, studentEmail,
 } from './validate.js'
 
 /** Devices one student can be signed in on at once; the oldest is signed out. */
@@ -205,7 +205,7 @@ export function createHandlers({ db, auth, FieldValue, sendMail, now = Date.now 
       })
 
       try {
-        await sendMail({ to: email, name: profile.name, code, minutes: CODE_TTL_MS / 60_000, purpose: cleanPurpose(request.data?.purpose) })
+        await sendMail({ to: email, name: profile.name, code, minutes: CODE_TTL_MS / 60_000 })
       } catch (error) {
         console.error('Verification email failed', { studentId, error: error?.name ?? 'Error' })
         throw fail('unavailable', '驗證信寄送失敗，請稍後再試。')

@@ -109,11 +109,10 @@ Billing is already enabled for the Cloud Run announcement worker.
    the functions in the Google Cloud console can read the values. A deploy asks
    for any that is missing.
 
-   There are two verification emails (`src/mail.js`): 筆記's when the app says
-   `purpose: 'notes'`, and 建中卷王's for everything else.
-   Both load the logo from `https://ckapp.cksc.tw/email-logo.png`
+   One verification email (`src/mail.js`) serves every feature, as they share
+   the account. It loads the logo from `https://ckapp.cksc.tw/email-logo.png`
    (`public/email-logo.png` here, published when `main` is pushed), so merge
-   before you deploy. Without it they show "CK APP" as text.
+   before you deploy. Without it the email shows "CK APP" as text.
 
    The SES account must be out of the sandbox, otherwise it only delivers to
    verified addresses.

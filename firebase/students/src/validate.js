@@ -66,11 +66,6 @@ export function cleanGroupName(value) {
   return cleanText(value, 20)
 }
 
-/** Where the student verifies from, which picks the email; app versions that do not say are 建中卷王's. */
-export function cleanPurpose(value) {
-  return value === 'notes' ? 'notes' : 'study'
-}
-
 /** A six-digit verification code. */
 export function cleanCode(value) {
   if (typeof value !== 'string') return ''

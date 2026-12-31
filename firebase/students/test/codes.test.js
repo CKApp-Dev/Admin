@@ -4,7 +4,7 @@ import { test } from 'node:test'
 
 import { codeMatches, hashCode, newCode, newInviteCode, newSalt, nextSendTimes, secondsUntilSend } from '../src/codes.js'
 import { verificationMessage } from '../src/mail.js'
-import { cleanInviteCode, cleanPurpose } from '../src/validate.js'
+import { cleanInviteCode } from '../src/validate.js'
 
 test('codes are six digits and only their hash is compared', () => {
   for (let i = 0; i < 200; i += 1) assert.match(newCode(), /^\d{6}$/)
@@ -46,23 +46,10 @@ test('the email names the code and escapes the name', () => {
   assert.doesNotMatch(message.html, /<b>王/)
 })
 
-test('筆記 and 建中卷王 each have their own email', () => {
-  const details = { name: '<b>王</b>', code: '012345', minutes: 10 }
-  const notes = verificationMessage({ ...details, purpose: cleanPurpose('notes') })
-  const study = verificationMessage({ ...details, purpose: cleanPurpose(undefined) })
-  assert.equal(notes.from, 'CK APP 筆記')
-  assert.equal(notes.subject, 'CK APP 筆記驗證碼：012345')
-  assert.equal(study.from, 'CK APP 建中卷王')
-  assert.equal(study.subject, '建中卷王驗證碼：012345')
-  assert.notEqual(notes.html, study.html)
-  for (const { text, html } of [notes, study]) {
-    assert.match(text, /012345/)
-    assert.match(html, /012345/)
-    assert.match(html, /10 分鐘內有效/)
-    assert.equal(html.includes('<b>王'), false, 'the name is escaped')
-    const [, logo] = html.match(/src="https:\/\/ckapp\.cksc\.tw\/([^"]+)"/)
-    assert.ok(existsSync(new URL(`../../../public/${logo}`, import.meta.url)), 'the website has the logo')
-  }
-  // App versions that send nothing, and anything unexpected, get 建中卷王's.
-  for (const value of [undefined, null, 'other', '__proto__', {}]) assert.equal(cleanPurpose(value), 'study')
+test('the email is for every feature, and the website has its logo', () => {
+  const { subject, text, html } = verificationMessage({ name: '王', code: '012345', minutes: 10 })
+  assert.equal(subject, 'CK APP 建中學生驗證碼：012345')
+  for (const body of [text, html]) assert.match(body, /就能使用筆記、建中卷王和約開會/)
+  const [, logo] = html.match(/src="https:\/\/ckapp\.cksc\.tw\/([^"]+)"/)
+  assert.ok(existsSync(new URL(`../../../public/${logo}`, import.meta.url)))
 })
