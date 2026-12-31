@@ -111,6 +111,9 @@ Billing is already enabled for the Cloud Run announcement worker.
 
    There are two verification emails (`src/mail.js`): 筆記's when the app says
    `purpose: 'notes'`, and 建中卷王's for everything else.
+   Both load the logo from `https://ckapp.cksc.tw/email-logo.png`
+   (`public/email-logo.png` here, published when `main` is pushed), so merge
+   before you deploy. Without it they show "CK APP" as text.
 
    The SES account must be out of the sandbox, otherwise it only delivers to
    verified addresses.

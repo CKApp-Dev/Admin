@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { existsSync } from 'node:fs'
 import { test } from 'node:test'
 
 import { codeMatches, hashCode, newCode, newInviteCode, newSalt, nextSendTimes, secondsUntilSend } from '../src/codes.js'
@@ -59,6 +60,8 @@ test('筆記 and 建中卷王 each have their own email', () => {
     assert.match(html, /012345/)
     assert.match(html, /10 分鐘內有效/)
     assert.equal(html.includes('<b>王'), false, 'the name is escaped')
+    const [, logo] = html.match(/src="https:\/\/ckapp\.cksc\.tw\/([^"]+)"/)
+    assert.ok(existsSync(new URL(`../../../public/${logo}`, import.meta.url)), 'the website has the logo')
   }
   // App versions that send nothing, and anything unexpected, get 建中卷王's.
   for (const value of [undefined, null, 'other', '__proto__', {}]) assert.equal(cleanPurpose(value), 'study')
