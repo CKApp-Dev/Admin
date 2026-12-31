@@ -47,11 +47,17 @@ beforeEach(async () => {
 })
 after(async () => { await env.cleanup() })
 
+test('verifying from 筆記 sends its email', async () => {
+  await handlers.requestCode(call(await device('phone-a'), { ...signUp, purpose: 'notes' }))
+  assert.equal(mail[0].purpose, 'notes')
+})
+
 test('a code goes to ck{學號}@gl.ck.tp.edu.tw and signs the device in', async () => {
   const uid = await device('phone-a')
   const sent = await handlers.requestCode(call(uid, { ...signUp, email: 'me@gmail.com' }))
   assert.equal(sent.email, 'ck1130524@gl.ck.tp.edu.tw')
   assert.equal(mail[0].to, 'ck1130524@gl.ck.tp.edu.tw')
+  assert.equal(mail[0].purpose, 'study')
   const stored = (await db.doc('studentCodes/1130524').get()).data()
   assert.equal(JSON.stringify(stored).includes(mail[0].code), false, 'only the hash is stored')
 

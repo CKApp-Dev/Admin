@@ -109,6 +109,9 @@ Billing is already enabled for the Cloud Run announcement worker.
    the functions in the Google Cloud console can read the values. A deploy asks
    for any that is missing.
 
+   There are two verification emails (`src/mail.js`): 筆記's when the app says
+   `purpose: 'notes'`, and 建中卷王's for everything else.
+
    The SES account must be out of the sandbox, otherwise it only delivers to
    verified addresses.
 2. **Deploy** from `firebase/`:
